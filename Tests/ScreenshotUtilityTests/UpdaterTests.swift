@@ -190,7 +190,7 @@ final class UpdateFixture {
             _ = try fixture.prepare(good.release, feedURL: good.feed, bundleIdentifier: "local.snipgoat.app", teamID: "AAAAAAAAAA")
             Issue.record("Expected the bundle identity check to reject the archive")
         } catch let failure as UpdateInstaller.Failure {
-            #expect(failure.message.contains("isn't the expected SnipGoat version"))
+            #expect(failure.message.contains("isn't the expected Screenshot Utility version"))
         }
         do {
             _ = try fixture.prepare(good.release, feedURL: good.feed, bundleIdentifier: "test.snipgoat.updater", teamID: "YSDHLRM8J9")
@@ -217,14 +217,36 @@ final class UpdateFixture {
         }
     }
 
-    @Test(.enabled(if: UpdateFixture.developerIDHash != nil, "needs a Developer ID certificate"))
-    func anUpdateSignedByOurTeamIsAccepted() async throws {
+    @Test(.enabled(if: UpdateFixture.developerIDHash != nil, "needs a Developer ID certificate"),
+          arguments: ["SnipGoat.app", "Screenshot Utility.app"])
+    func anUpdateSignedByOurTeamIsAccepted(_ bundleName: String) async throws {
         let fixture = try UpdateFixture()
-        let newApp = try fixture.makeApp(at: fixture.root.appendingPathComponent("build"), version: "1.2.3",
-                                         signWith: UpdateFixture.developerIDHash!)
+        let build = fixture.root.appendingPathComponent("build")
+        let original = try fixture.makeApp(at: build, version: "1.2.3", signWith: UpdateFixture.developerIDHash!)
+        let newApp = build.appendingPathComponent(bundleName, isDirectory: true)
+        if original != newApp { try FileManager.default.moveItem(at: original, to: newApp) }
         let (feed, release) = try fixture.publish(newApp, version: "1.2.3")
         let prepared = try fixture.prepare(release, feedURL: feed, bundleIdentifier: "test.snipgoat.updater", teamID: "YSDHLRM8J9")
         #expect(fixture.version(of: prepared) == "1.2.3")
+        #expect(prepared.lastPathComponent == bundleName)
+    }
+
+    @Test func renamedUpdateMustBeTheOnlyAppInTheArchive() throws {
+        let fixture = try UpdateFixture()
+        let parent = fixture.root.appendingPathComponent("build")
+        let legacy = try fixture.makeApp(at: parent, version: "1.2.3")
+        let renamed = parent.appendingPathComponent("Screenshot Utility.app", isDirectory: true)
+        try FileManager.default.moveItem(at: legacy, to: renamed)
+        let (feed, release) = try fixture.publish(renamed, version: "1.2.3")
+        let archive = feed.deletingLastPathComponent().appendingPathComponent(release.path)
+        #expect(try UpdateArchive.validate(Data(contentsOf: archive)) == "Screenshot Utility.app")
+
+        try FileManager.default.copyItem(at: renamed, to: legacy)
+        let mixed = fixture.root.appendingPathComponent("mixed.zip")
+        let result = UpdateFixture.run("/usr/bin/ditto", ["-c", "-k", parent.path, mixed.path])
+        #expect(result.status == 0)
+        let data = try Data(contentsOf: mixed)
+        #expect(throws: UpdateInstaller.Failure.self) { try UpdateArchive.validate(data) }
     }
 
     @Test func installLocationProblemsAreExplained() {
@@ -239,7 +261,7 @@ final class UpdateFixture {
         let (feed, release) = try fixture.publish(app, version: "1.2.3")
         let archive = feed.deletingLastPathComponent().appendingPathComponent(release.path)
         let good = try Data(contentsOf: archive)
-        try UpdateArchive.validate(good)
+        #expect(try UpdateArchive.validate(good) == "SnipGoat.app")
         // A central-directory/local-header disagreement must never reach ditto.
         var mismatch = good
         let central = try #require(good.range(of: Data([0x50, 0x4b, 0x01, 0x02])))
