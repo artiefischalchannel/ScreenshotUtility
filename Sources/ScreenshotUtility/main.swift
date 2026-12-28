@@ -1,7 +1,6 @@
 import AppKit
 import Carbon
 
-private let appName = "SnipGoat"
 private let hotKeySignature: OSType = 0x53435554 // SCUT
 private let hotKeyIDValue: UInt32 = 1
 private let escapeHotKeyIDValue: UInt32 = 2
@@ -324,7 +323,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         self.statusItem = statusItem
 
         if let button = statusItem.button {
-            if let image = NSImage(systemSymbolName: "camera.fill", accessibilityDescription: appName) {
+            if let image = NSImage(systemSymbolName: "camera.fill", accessibilityDescription: AppIdentity.name) {
                 image.isTemplate = true
                 button.image = image
             } else {
@@ -334,7 +333,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             button.target = self
             button.action = #selector(statusItemClicked(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.toolTip = "SnipGoat — Click to select an area (⌃⌥4). Option-click to scroll (⌃⌥5). Right-click for full screen (⌃⌥3) and history."
+            button.setAccessibilityLabel(AppIdentity.name)
+            button.toolTip = "\(AppIdentity.name) — Click to capture. Right-click for the menu."
         }
 
         let menu = NSMenu()
@@ -402,7 +402,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         settingsMenuItem = settingsItem
         menu.addItem(settingsItem)
         menu.addItem(.separator())
-        let quitItem = NSMenuItem(title: "Quit SnipGoat", action: #selector(quit(_:)), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "Quit \(AppIdentity.name)", action: #selector(quit(_:)), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
@@ -447,7 +447,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private func showValidationWindow() {
         NSApp.setActivationPolicy(.regular)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 700), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "SnipGoat — Gallery Validation"
+        window.title = "\(AppIdentity.name) — Gallery Validation"
         let open = NSButton(title: "Open Screenshot Menu", target: self, action: #selector(openValidationMenu(_:)))
         open.frame = NSRect(x: 30, y: 630, width: 220, height: 32)
         window.contentView?.addSubview(open)
@@ -855,12 +855,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     @objc private func showAbout(_ sender: Any?) {
         NSApp.activate(ignoringOtherApps: true)
-        NSApp.orderFrontStandardAboutPanel(nil)
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: AppIdentity.name])
     }
 
     private func presentError(_ message: String, settingsPane: String? = nil) {
         let alert = NSAlert()
-        alert.messageText = appName
+        alert.messageText = AppIdentity.name
         alert.informativeText = message
         alert.alertStyle = .warning
         if settingsPane != nil {

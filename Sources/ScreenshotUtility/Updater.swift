@@ -65,19 +65,19 @@ final class Updater {
             let newer = UpdateInstaller.isVersion(release.version, newerThan: currentVersion)
             let supported = UpdateInstaller.systemSupports(release.minimumSystemVersion)
             availableUpdate = newer && supported ? release : nil
-            status = availableUpdate.map { "Update to SnipGoat \($0.version)…" } ?? "Check for Updates…"
+            status = availableUpdate.map { "Update to \(AppIdentity.name) \($0.version)…" } ?? "Check for Updates…"
             isBusy = false
             if userInitiated {
                 if newer && !supported {
-                    show("A newer SnipGoat needs a newer macOS", "SnipGoat \(release.version) needs macOS \(release.minimumSystemVersion) or later. You can keep using \(currentVersion).")
+                    show("A newer \(AppIdentity.name) needs a newer macOS", "\(AppIdentity.name) \(release.version) needs macOS \(release.minimumSystemVersion) or later. You can keep using \(currentVersion).")
                 } else if availableUpdate != nil {
                     await confirmAndInstall()
                 } else {
-                    show("SnipGoat is up to date", "You have the latest version, \(currentVersion).")
+                    show("\(AppIdentity.name) is up to date", "You have the latest version, \(currentVersion).")
                 }
             }
         } catch {
-            status = availableUpdate.map { "Update to SnipGoat \($0.version)…" } ?? "Check for Updates…"
+            status = availableUpdate.map { "Update to \(AppIdentity.name) \($0.version)…" } ?? "Check for Updates…"
             isBusy = false
             if userInitiated { show("Couldn't check for updates", error.localizedDescription) }
         }
@@ -91,16 +91,16 @@ final class Updater {
     private func confirmAndInstall() async {
         guard !isBusy, let release = availableUpdate, let feedURL else { return }
         guard !captureIsActive() else {
-            show("Finish your capture first", "Then choose Check for Updates again to install SnipGoat \(release.version).")
+            show("Finish your capture first", "Then choose Check for Updates again to install \(AppIdentity.name) \(release.version).")
             return
         }
         if let problem = UpdateInstaller.installLocationProblem(for: bundle.bundleURL) {
-            show("Move SnipGoat before updating", problem)
+            show("Move \(AppIdentity.name) before updating", problem)
             return
         }
         let alert = NSAlert()
-        alert.messageText = "SnipGoat \(release.version) is available"
-        alert.informativeText = "You have \(currentVersion). SnipGoat will restart to finish updating. Your screenshots and settings stay in place.\n\n" + release.notes
+        alert.messageText = "\(AppIdentity.name) \(release.version) is available"
+        alert.informativeText = "You have \(currentVersion). \(AppIdentity.name) will restart to finish updating. Your screenshots and settings stay in place.\n\n" + release.notes
         alert.addButton(withTitle: "Install and Restart")
         alert.addButton(withTitle: "Later")
         NSApp.activate(ignoringOtherApps: true)
@@ -109,7 +109,7 @@ final class Updater {
         isBusy = true
         defer {
             isInstalling = false
-            status = availableUpdate.map { "Update to SnipGoat \($0.version)…" } ?? "Check for Updates…"
+            status = availableUpdate.map { "Update to \(AppIdentity.name) \($0.version)…" } ?? "Check for Updates…"
             isBusy = false
         }
         do {

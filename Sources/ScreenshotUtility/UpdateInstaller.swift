@@ -85,14 +85,14 @@ enum UpdateInstaller {
         return ProcessInfo.processInfo.isOperatingSystemAtLeast(version)
     }
 
-    /// SnipGoat can only replace itself where it's allowed to write.
+    /// Screenshot Utility can only replace itself where it's allowed to write.
     static func installLocationProblem(for appURL: URL) -> String? {
         if appURL.path.contains("/AppTranslocation/") {
-            return "macOS is running SnipGoat from a temporary location. Move it to your Applications folder, open it from there, and try again."
+            return "macOS is running \(AppIdentity.name) from a temporary location. Move it to your Applications folder, open it from there, and try again."
         }
         let folder = appURL.deletingLastPathComponent()
         if !FileManager.default.isWritableFile(atPath: folder.path) {
-            return "SnipGoat can't write to \(folder.path). Move it to a folder you can change, such as Applications, and try again."
+            return "\(AppIdentity.name) can't write to \(folder.path). Move it to a folder you can change, such as Applications, and try again."
         }
         return nil
     }
@@ -167,7 +167,7 @@ enum UpdateInstaller {
             throw Failure(message: "The download didn't match the published update, so it wasn't installed.")
         }
         // Before extraction, reject paths, links and expansion sizes that could escape the temporary folder.
-        try UpdateArchive.validate(data)
+        let bundleName = try UpdateArchive.validate(data)
         let extracted = folder.appendingPathComponent("extracted", isDirectory: true)
         let ditto = Process()
         ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
@@ -177,7 +177,7 @@ enum UpdateInstaller {
         try ditto.run()
         ditto.waitUntilExit()
         guard ditto.terminationStatus == 0 else { throw Failure(message: "The update archive couldn't be opened.") }
-        let app = extracted.appendingPathComponent("SnipGoat.app", isDirectory: true)
+        let app = extracted.appendingPathComponent(bundleName, isDirectory: true)
         try validateApp(app, release: release, bundleIdentifier: bundleIdentifier, teamID: teamID)
         return app
     }
@@ -187,7 +187,7 @@ enum UpdateInstaller {
         guard info["CFBundleIdentifier"] as? String == bundleIdentifier,
               info["CFBundleExecutable"] as? String == "SnipGoat",
               info["CFBundleShortVersionString"] as? String == release.version else {
-            throw Failure(message: "The update isn't the expected SnipGoat version.")
+            throw Failure(message: "The update isn't the expected \(AppIdentity.name) version.")
         }
         try verifySignature(of: app, teamID: teamID)
     }
@@ -219,7 +219,7 @@ enum UpdateInstaller {
         SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &information)
         let signingTeam = (information as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
         guard signingTeam == teamID else {
-            throw Failure(message: "The update isn't signed by SnipGoat's developer, so it wasn't installed.")
+            throw Failure(message: "The update isn't signed by \(AppIdentity.name)'s developer, so it wasn't installed.")
         }
     }
 

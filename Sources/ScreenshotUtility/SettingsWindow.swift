@@ -21,7 +21,7 @@ final class SettingsWindowController: NSWindowController {
     init() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 520),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "SnipGoat Settings"
+        window.title = "\(AppIdentity.name) Settings"
         window.isReleasedWhenClosed = false
         super.init(window: window)
 
@@ -42,7 +42,7 @@ final class SettingsWindowController: NSWindowController {
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.widthAnchor.constraint(equalToConstant: 64).isActive = true
         icon.heightAnchor.constraint(equalToConstant: 64).isActive = true
-        let name = label("SnipGoat", size: 25, weight: .bold)
+        let name = label(AppIdentity.name, size: 25, weight: .bold)
         version.font = .systemFont(ofSize: 12)
         version.textColor = .secondaryLabelColor
         let identity = NSStackView(views: [name, version])
@@ -87,7 +87,7 @@ final class SettingsWindowController: NSWindowController {
         stack.addArrangedSubview(check)
         divider(in: stack)
 
-        stack.addArrangedSubview(label("How to use SnipGoat", weight: .semibold))
+        stack.addArrangedSubview(label("How to use \(AppIdentity.name)", weight: .semibold))
         let help = label("""
         Click the camera or press ⌃⌥4, then click two corners or drag.
         With Accessibility enabled, scroll the page before your first click.
@@ -99,7 +99,7 @@ final class SettingsWindowController: NSWindowController {
         """)
         help.maximumNumberOfLines = 7
         stack.addArrangedSubview(help)
-        let about = NSButton(title: "About SnipGoat", target: self, action: #selector(showAbout))
+        let about = NSButton(title: "About \(AppIdentity.name)", target: self, action: #selector(showAbout))
         stack.addArrangedSubview(about)
         content.layoutSubtreeIfNeeded()
         // Fit the window to the native controls, including the system font size.
@@ -143,7 +143,7 @@ final class SettingsWindowController: NSWindowController {
             let size = ByteCountFormatter.string(fromByteCount: plan.bytes, countStyle: .file)
             let alert = NSAlert()
             alert.messageText = "Move \(screenshotCount(plan.count)) to the Trash?"
-            alert.informativeText = "Only screenshots older than 30 days (\(size)) will be moved from this folder. You can restore them from the Trash, where some may be grouped in a SnipGoat Cleanup folder.\n\n\(url.path)"
+            alert.informativeText = "Only screenshots older than 30 days (\(size)) will be moved from this folder. You can restore them from the Trash, where some may be grouped in a \(AppIdentity.name) Cleanup folder.\n\n\(url.path)"
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
             cleanupStatus.stringValue = Self.cleanupHint

@@ -41,7 +41,7 @@ final class ScrollingCaptureController {
             ready = false
             // The system shows its own prompt the first time only.
             if !CGRequestScreenCaptureAccess(), UserDefaults.standard.bool(forKey: "askedForScreenRecording") {
-                explain("Scrolling capture reads the selected window’s picture, which needs Screen Recording access.\n\nTurn on SnipGoat in System Settings › Privacy & Security › Screen & System Audio Recording, then quit and reopen SnipGoat.", "Privacy_ScreenCapture")
+                explain("Scrolling capture reads the selected window’s picture, which needs Screen Recording access.\n\nTurn on \(AppIdentity.name) in System Settings › Privacy & Security › Screen & System Audio Recording, then quit and reopen \(AppIdentity.name).", "Privacy_ScreenCapture")
             }
             UserDefaults.standard.set(true, forKey: "askedForScreenRecording")
         }
@@ -79,7 +79,7 @@ final class ScrollingCaptureController {
     }
 
     /// Where each attempt is recorded (text only, never pictures), so a capture that went wrong can be diagnosed afterwards.
-    static let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/SnipGoat/scrolling-capture.log")
+    static let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/\(AppIdentity.name)/scrolling-capture.log")
 
     private func record(_ outcome: Outcome) {
         var lines = ["=== \(ISO8601DateFormatter().string(from: Date()))  \(targetSummary.isEmpty ? "no target chosen" : targetSummary)"]
