@@ -1,100 +1,6 @@
 import AppKit
 import ApplicationServices
 
-/// Small always-on-top readout shown while a scrolling capture runs, and briefly afterwards to confirm it.
-/// It is drawn in the system highlight colour so that it stands out from whatever is being captured.
-@MainActor
-final class ScrollCaptureHUD {
-    private let panel: NSPanel
-    private let label = NSTextField(labelWithString: "")
-    private let detail = NSTextField(labelWithString: "Esc to cancel")
-    private let spinner = NSProgressIndicator()
-    private let track = NSView()
-    private let fill = NSView()
-
-    init() {
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 52), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.level = .statusBar
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        // Clicks and scroll events must pass straight through to the window being captured.
-        panel.ignoresMouseEvents = true
-        panel.isReleasedWhenClosed = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        let background = NSView(frame: panel.contentView!.bounds)
-        background.wantsLayer = true
-        background.layer?.cornerRadius = 12
-        background.layer?.backgroundColor = NSColor.controlAccentColor.usingColorSpace(.deviceRGB)?.cgColor ?? NSColor.systemBlue.cgColor
-        background.layer?.borderWidth = 1
-        background.layer?.borderColor = NSColor.white.withAlphaComponent(0.35).cgColor
-        spinner.style = .spinning
-        spinner.controlSize = .small
-        // A light spinner, to show on the coloured background.
-        spinner.appearance = NSAppearance(named: .darkAqua)
-        spinner.frame = NSRect(x: 14, y: 18, width: 16, height: 16)
-        background.addSubview(spinner)
-        label.font = .systemFont(ofSize: 13, weight: .semibold)
-        label.textColor = .white
-        label.lineBreakMode = .byTruncatingTail
-        label.frame = NSRect(x: 40, y: 26, width: 246, height: 18)
-        background.addSubview(label)
-        detail.font = .systemFont(ofSize: 11)
-        detail.textColor = NSColor.white.withAlphaComponent(0.85)
-        detail.frame = NSRect(x: 40, y: 9, width: 110, height: 14)
-        background.addSubview(detail)
-        track.frame = NSRect(x: 150, y: 13, width: 136, height: 6)
-        track.wantsLayer = true
-        track.layer?.cornerRadius = 3
-        track.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.3).cgColor
-        track.isHidden = true
-        fill.frame = NSRect(x: 0, y: 0, width: 0, height: 6)
-        fill.wantsLayer = true
-        fill.layer?.cornerRadius = 3
-        fill.layer?.backgroundColor = NSColor.white.cgColor
-        track.addSubview(fill)
-        background.addSubview(track)
-        panel.contentView = background
-    }
-
-    func show(near target: CGRect) {
-        // Top centre of the screen showing the window, just under the menu bar.
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-        let point = NSPoint(x: target.midX, y: primaryHeight - target.midY)
-        let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
-        panel.setFrameOrigin(NSPoint(x: visible.midX - panel.frame.width / 2, y: visible.maxY - panel.frame.height - 8))
-        spinner.startAnimation(nil)
-        update(text: "Scrolling capture: preparing…", fraction: nil)
-        panel.orderFrontRegardless()
-    }
-
-    func update(text: String, fraction: Double?) {
-        label.stringValue = text
-        track.isHidden = fraction == nil
-        if let fraction { fill.frame.size.width = track.frame.width * CGFloat(min(1, max(0, fraction))) }
-    }
-
-    /// Replaces the progress with a one-line confirmation, in the same place, then goes away.
-    func finish(text: String, after delay: TimeInterval = 1.6) {
-        spinner.stopAnimation(nil)
-        spinner.isHidden = true
-        detail.isHidden = true
-        track.isHidden = true
-        label.alignment = .center
-        label.frame = NSRect(x: 12, y: 17, width: panel.frame.width - 24, height: 18)
-        label.stringValue = text
-        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested,
-                             userInfo: [.announcement: text.replacingOccurrences(of: "✓  ", with: ""), .priority: NSAccessibilityPriorityLevel.medium.rawValue])
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self.close() }
-    }
-
-    func close() {
-        spinner.stopAnimation(nil)
-        panel.orderOut(nil)
-    }
-}
-
 /// Runs one scrolling capture from picking the target to handing back a saved PNG.
 @MainActor
 final class ScrollingCaptureController {
@@ -135,7 +41,7 @@ final class ScrollingCaptureController {
             ready = false
             // The system shows its own prompt the first time only.
             if !CGRequestScreenCaptureAccess(), UserDefaults.standard.bool(forKey: "askedForScreenRecording") {
-                explain("Scrolling capture reads the selected window’s picture, which needs Screen Recording access.\n\nTurn on ScreenshotUtility in System Settings › Privacy & Security › Screen & System Audio Recording, then quit and reopen ScreenshotUtility.", "Privacy_ScreenCapture")
+                explain("Scrolling capture reads the selected window’s picture, which needs Screen Recording access.\n\nTurn on SnipGoat in System Settings › Privacy & Security › Screen & System Audio Recording, then quit and reopen SnipGoat.", "Privacy_ScreenCapture")
             }
             UserDefaults.standard.set(true, forKey: "askedForScreenRecording")
         }
@@ -147,24 +53,23 @@ final class ScrollingCaptureController {
         return ready
     }
 
-    func start(makeURL: @escaping () throws -> URL, completion: @escaping (Outcome) -> Void) {
+    /// A box chosen in the normal picker goes straight to capture. The dedicated
+    /// scrolling command still gets its window picker. Self-tests can supply their own scrolling.
+    func start(target: ScrollTarget? = nil, customScroll: (@Sendable (Double) async -> Void)? = nil,
+               makeURL: @escaping () throws -> URL, completion: @escaping (Outcome) -> Void) {
         guard !isRunning else { return }
         self.completion = completion
         lastTrace = []
         targetSummary = ""
+        if let target {
+            capture(target, customScroll: customScroll, makeURL: makeURL)
+            return
+        }
         picker.begin { [weak self] target in
             guard let self else { return }
             guard let target else { return self.finish(.cancelled) }
-            self.capture(target, makeURL: makeURL)
+            self.capture(target, customScroll: customScroll, makeURL: makeURL)
         }
-    }
-
-    /// Captures a known target without showing the picker. `customScroll` replaces wheel events
-    /// (the developer self-test scrolls its own web view).
-    func start(target: ScrollTarget, customScroll: (@Sendable (Double) async -> Void)? = nil, makeURL: @escaping () throws -> URL, completion: @escaping (Outcome) -> Void) {
-        guard !isRunning else { return }
-        self.completion = completion
-        capture(target, customScroll: customScroll, makeURL: makeURL)
     }
 
     /// Escape: stop picking or stop capturing. The engine puts the scroll position back before it returns.
@@ -174,7 +79,7 @@ final class ScrollingCaptureController {
     }
 
     /// Where each attempt is recorded (text only, never pictures), so a capture that went wrong can be diagnosed afterwards.
-    static let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/ScreenshotUtility/scrolling-capture.log")
+    static let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/SnipGoat/scrolling-capture.log")
 
     private func record(_ outcome: Outcome) {
         var lines = ["=== \(ISO8601DateFormatter().string(from: Date()))  \(targetSummary.isEmpty ? "no target chosen" : targetSummary)"]
@@ -229,7 +134,7 @@ final class ScrollingCaptureController {
         lastTrace = []
         targetSummary = "\(target.appName), area \(Int(target.region.width))x\(Int(target.region.height)) pt of a \(Int(target.windowFrame.width))x\(Int(target.windowFrame.height)) pt window"
         let hud = ScrollCaptureHUD()
-        hud.show(near: target.windowFrame)
+        hud.show(around: target.region)
         self.hud = hud
         let legacyScrollBars = NSScroller.preferredScrollerStyle == .legacy
         task = Task { [weak self] in
@@ -237,12 +142,14 @@ final class ScrollingCaptureController {
             let engine = ScrollCaptureEngine(surface: surface)
             let outcome: Outcome
             do {
-                try await surface.prepare(legacyScrollBars: legacyScrollBars)
+                let region = try await surface.prepare(legacyScrollBars: legacyScrollBars)
+                hud.align(to: region)
                 let scale = await surface.scale
                 let result = try await engine.run { progress in
-                    Task { @MainActor in self?.show(progress, scale: scale) }
+                    Task { @MainActor in hud.update(progress) }
                 }
                 await surface.finish()
+                try Task.checkCancellation()
                 var details = Details(pixelWidth: result.image.width, pixelHeight: result.image.height, sections: result.shifts.count + 1,
                                       trace: await engine.trace, restoredPosition: result.restored, complete: result.stop == .reachedEnd)
                 var note: String?
@@ -255,9 +162,9 @@ final class ScrollingCaptureController {
                     note = "The capture was taking too long and was stopped, so the saved image ends before the bottom of the content. This usually means the page keeps loading or changing as it scrolls."
                 }
                 details.complete = result.stop == .reachedEnd
-                hud.update(text: "Saving…", fraction: nil)
+                hud.saving()
                 outcome = try await Self.save(await surface.makeImage(result.image), scale: scale, makeURL: makeURL, note: note, details: details)
-            } catch is CancellationError {
+            } catch where Task.isCancelled || error is CancellationError {
                 await surface.finish()
                 outcome = .cancelled
             } catch ScrollCaptureError.didNotScroll(let visible) {
@@ -315,15 +222,6 @@ final class ScrollingCaptureController {
             }
             self?.lastTrace = await engine.trace
             self?.finish(outcome)
-        }
-    }
-
-    private func show(_ progress: ScrollCaptureProgress, scale: Double) {
-        guard let hud else { return }
-        switch progress.phase {
-        case .preparing: hud.update(text: "Scrolling capture: starting…", fraction: nil)
-        case .capturing: hud.update(text: "Scrolling capture: \(Self.points(progress.pixelHeight, scale)) pt captured", fraction: progress.fraction)
-        case .restoring: hud.update(text: "Returning to where you were…", fraction: nil)
         }
     }
 

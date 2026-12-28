@@ -33,7 +33,7 @@ final class ScrollSelfTest: NSObject, WKNavigationDelegate {
         let content = NSRect(x: 0, y: 0, width: size.count == 2 ? size[0] : 900, height: size.count == 2 ? size[1] : 700)
         NSApp.setActivationPolicy(.regular)
         let window = NSWindow(contentRect: content, styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "ScreenshotUtility — Scrolling Capture Self-Test"
+        window.title = "SnipGoat — Scrolling Capture Self-Test"
         if let screen = NSScreen.main {
             window.setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.minX + 40, y: screen.visibleFrame.maxY - 20))
         }
@@ -131,8 +131,8 @@ final class ScrollSelfTest: NSObject, WKNavigationDelegate {
             try? await Task.sleep(for: .milliseconds(600))
         }
         let before = await number("window.scrollY")
-        let frame = ScrollTargetPicker.global(window.frame)
-        let region = ScrollTargetPicker.global(window.convertToScreen(webView.convert(webView.bounds, to: nil)))
+        let frame = CaptureOverlay.global(window.frame)
+        let region = CaptureOverlay.global(window.convertToScreen(webView.convert(webView.bounds, to: nil)))
         let target = ScrollTarget(windowID: CGWindowID(window.windowNumber), pid: getpid(), appName: "Self-Test", windowFrame: frame,
                                   region: region, scrollPoint: CGPoint(x: region.midX, y: region.midY))
         let began = Date()
@@ -174,8 +174,8 @@ final class ScrollSelfTest: NSObject, WKNavigationDelegate {
             try? await Task.sleep(for: .milliseconds(600))
         }
         let before = clip.bounds.origin.y
-        let frame = ScrollTargetPicker.global(window.frame)
-        let region = ScrollTargetPicker.global(window.convertToScreen(scrollView.convert(scrollView.bounds, to: nil)))
+        let frame = CaptureOverlay.global(window.frame)
+        let region = CaptureOverlay.global(window.convertToScreen(scrollView.convert(scrollView.bounds, to: nil)))
         let target = ScrollTarget(windowID: CGWindowID(window.windowNumber), pid: getpid(), appName: "Self-Test", windowFrame: frame,
                                   region: region, scrollPoint: CGPoint(x: region.midX, y: region.midY))
         struct Fields: @unchecked Sendable { let values: [String: Any] }

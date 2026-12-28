@@ -1,34 +1,41 @@
 import AppKit
 import Carbon
 
-private let appName = "ScreenshotUtility"
+private let appName = "SnipGoat"
 private let hotKeySignature: OSType = 0x53435554 // SCUT
 private let hotKeyIDValue: UInt32 = 1
 private let escapeHotKeyIDValue: UInt32 = 2
 private let scrollHotKeyIDValue: UInt32 = 3
+private let fullScreenHotKeyIDValue: UInt32 = 4
 private let saveDirectoryDefaultsKey = "saveDirectoryPath"
 @MainActor
 private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var menu: NSMenu?
-    private var saveFolderItem: NSMenuItem?
-    private var lastCaptureItem: NSMenuItem?
-    private var hotKeyRef: EventHotKeyRef?
+    private var settingsMenuItem: NSMenuItem?
+    private var settingsController: SettingsWindowController?
+    private var captureHotKeys: [EventHotKeyRef] = []
     private var eventHandlerRef: EventHandlerRef?
     private var escapeHotKeyRef: EventHotKeyRef?
-    private var scrollHotKeyRef: EventHotKeyRef?
+    private let selectionPicker = SelectionPicker()
     private let scrollingCapture = ScrollingCaptureController()
     private var isCapturing = false
-    private var lastCaptureURL: URL?
+    private let updater = Updater()
     private let gallery = GalleryView()
-    private let scanQueue = DispatchQueue(label: "ScreenshotUtility.scan", qos: .userInitiated)
-    private var recent: [RecentCapture] = []
-    private var scanError: String?
+    private let capturePreview = CapturePreview()
+    private var markupWindows: [URL: MarkupWindowController] = [:]
+    private let scanQueue = DispatchQueue(label: "SnipGoat.scan", qos: .userInitiated)
     private var scanInFlight = false
+    private var scanPending = false
     private var refreshTimer: Timer?
     private var toast: NSPanel?
     private var toastDismiss: DispatchWorkItem?
     private var menuIsOpen = false
+    private let iconPulse = IconPulse()
+    #if DEBUG
+    private var pulseDemoTimer: Timer?
+    private var pulseDemoRuns = 0
+    #endif
 
 
     private static let fileNameFormatter: DateFormatter = {
@@ -41,8 +48,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     private var defaultSaveDirectoryURL: URL {
         let picturesURL = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
-        return (picturesURL ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures"))
-            .appendingPathComponent("ScreenshotUtility", isDirectory: true)
+        let pictures = picturesURL ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")
+        let legacy = UserDefaults.standard.persistentDomain(forName: "local.screenshotutility.app")?[saveDirectoryDefaultsKey] as? String
+        return CaptureFolder.initialDirectory(pictures: pictures, legacyPath: legacy)
     }
 
     private var saveDirectoryURL: URL {
@@ -69,11 +77,22 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
         #endif
         NSApp.setActivationPolicy(.accessory)
+        // Adopt the previous capture location once; never move or delete old captures.
+        if (UserDefaults.standard.string(forKey: saveDirectoryDefaultsKey) ?? "").isEmpty {
+            UserDefaults.standard.set(defaultSaveDirectoryURL.path, forKey: saveDirectoryDefaultsKey)
+        }
+        updater.captureIsActive = { [weak self] in self?.isCapturing ?? false }
+        updater.onChange = { [weak self] in self?.refreshMenuState() }
         buildStatusItem()
+        updater.start()
         installHotKeyHandler()
         #if DEBUG
         if CommandLine.arguments.contains("--gallery-validation") {
             showValidationWindow()
+        } else if CommandLine.arguments.contains("--pulse-demo") {
+            pulseDemoTimer = Timer.scheduledTimer(withTimeInterval: 1.9, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.runPulseDemo() }
+            }
         } else if CommandLine.arguments.contains("--scroll-selftest") {
             selfTest.capture = { [weak self] target, scroll, done in
                 guard let self else { return }
@@ -95,17 +114,18 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
         #else
         registerHotKey()
+        if !UserDefaults.standard.bool(forKey: "didShowSnipGoatQuickStart") {
+            UserDefaults.standard.set(true, forKey: "didShowSnipGoatQuickStart")
+            DispatchQueue.main.async { self.showSettings(nil) }
+        }
         #endif
         scanRecentCaptures()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        if let hotKeyRef {
-            UnregisterEventHotKey(hotKeyRef)
-        }
-        if let scrollHotKeyRef {
-            UnregisterEventHotKey(scrollHotKeyRef)
-        }
+        for editor in markupWindows.values { editor.saveBeforeClosing() }
+        for reference in captureHotKeys { UnregisterEventHotKey(reference) }
+        setEscapeHotKey(false)
 
         if let eventHandlerRef {
             RemoveEventHandler(eventHandlerRef)
@@ -113,11 +133,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        capturePreview.dismiss()
         menuIsOpen = true
+        for editor in markupWindows.values { editor.saveNow() }
         refreshMenuState()
         scanRecentCaptures()
         refreshTimer?.invalidate()
-        let timer = Timer(timeInterval: 1, target: self, selector: #selector(refreshGallery), userInfo: nil, repeats: true)
+        let timer = Timer(timeInterval: 1, target: self, selector: #selector(scanRecentCaptures), userInfo: nil, repeats: true)
         RunLoop.main.add(timer, forMode: .common)
         RunLoop.main.add(timer, forMode: .eventTracking)
         refreshTimer = timer
@@ -131,14 +153,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         refreshTimer = nil
     }
 
-    @objc private func refreshGallery() {
-        recent.removeAll { $0.capturedAt <= Date().addingTimeInterval(-RecentCaptures.lifetime) }
-        gallery.update(recent, error: scanError)
-        scanRecentCaptures()
-    }
-
-    private func scanRecentCaptures() {
-        guard !scanInFlight else { return }
+    @objc private func scanRecentCaptures() {
+        guard !scanInFlight else {
+            // A capture or cleanup can finish while an earlier scan is still reading the folder.
+            scanPending = true
+            return
+        }
+        scanPending = false
         scanInFlight = true
         let folder = saveDirectoryURL
         scanQueue.async { [weak self] in
@@ -147,15 +168,59 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.scanInFlight = false
-                    guard self.saveDirectoryURL == folder else {
-                        self.scanRecentCaptures()
+                    if self.saveDirectoryURL == folder {
+                        self.gallery.update(result.captures, error: result.error, preservePosition: self.menuIsOpen)
+                        self.refreshMenuState()
+                    }
+                    if self.scanPending || self.saveDirectoryURL != folder { self.scanRecentCaptures() }
+                }
+            }
+        }
+    }
+
+    private func markUpScreenshot(_ capture: RecentCapture) {
+        capturePreview.dismiss()
+        let url = capture.url
+        do {
+            let editor: MarkupWindowController
+            if let existing = markupWindows[url] {
+                editor = existing
+            } else {
+                editor = try MarkupWindowController(capture: capture)
+                editor.onSave = { [weak self] in self?.scanRecentCaptures() }
+                editor.onClose = { [weak self] in self?.markupWindows[url] = nil }
+                markupWindows[url] = editor
+            }
+            NSApp.activate(ignoringOtherApps: true)
+            editor.showWindow(nil)
+        } catch {
+            presentError("Couldn’t open this screenshot for markup.\n\n\(error.localizedDescription)")
+            scanRecentCaptures()
+        }
+    }
+
+    private func trashScreenshot(_ capture: RecentCapture) {
+        // Serialize with folder scans so an older scan cannot reinsert the
+        // thumbnail after a successful move. Keep the menu tracking throughout.
+        scanQueue.async { [weak self] in
+            let result = ScreenshotCleanup(capture: capture).moveToTrash()
+            RunLoop.main.perform(inModes: [.default, .eventTracking]) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.gallery.finishTrash(capture, moved: result.moved == 1)
+                    guard result.moved == 0 else {
+                        self.markupWindows[capture.url]?.close()
                         return
                     }
-                    self.recent = result.captures.filter { $0.capturedAt > Date().addingTimeInterval(-RecentCaptures.lifetime) }
-                    self.scanError = result.error
-                    self.gallery.update(self.recent, error: result.error)
-                    if self.lastCaptureURL == nil { self.lastCaptureURL = self.recent.first?.url }
-                    self.refreshMenuState()
+                    self.scanRecentCaptures()
+                    self.menu?.cancelTracking()
+                    DispatchQueue.main.async {
+                        var details = result.firstError ?? "The screenshot changed or is no longer available."
+                        if let folder = result.recoveryFolder {
+                            details += "\n\nCheck this folder for your screenshot.\n\(folder.path)"
+                        }
+                        self.presentError("Couldn’t move this screenshot to the Trash.\n\n\(details)")
+                    }
                 }
             }
         }
@@ -163,6 +228,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     @objc private func captureFromMenu(_ sender: Any?) {
         captureScreenshot()
+    }
+
+    @objc private func fullScreenFromMenu(_ sender: Any?) {
+        captureScreenshot(fullScreen: true)
+    }
+
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        // The picker uses the display layout that was current when its panels were created.
+        selectionPicker.cancel()
     }
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
@@ -199,9 +273,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let selectedURL = panel.url {
             saveDirectoryURL = selectedURL
-            lastCaptureURL = nil
-            recent = []
-            scanError = nil
             gallery.update([], error: nil)
             scanRecentCaptures()
             self.refreshMenuState()
@@ -217,16 +288,35 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
     }
 
-    @objc private func openLastCapture(_ sender: Any?) {
-        guard let lastCaptureURL else {
-            return
-        }
-
-        NSWorkspace.shared.activateFileViewerSelecting([lastCaptureURL])
-    }
-
     @objc private func quit(_ sender: Any?) {
         NSApp.terminate(nil)
+    }
+
+    @objc private func checkForUpdates(_ sender: Any?) {
+        menu?.cancelTracking()
+        Task { await updater.menuAction() }
+    }
+
+    @objc private func showSettings(_ sender: Any?) {
+        menu?.cancelTracking()
+        if settingsController == nil {
+            let controller = SettingsWindowController()
+            controller.onChooseFolder = { [weak self] in self?.chooseSaveFolder(nil) }
+            controller.onCleanup = { [weak self] in
+                guard let self else { return }
+                for (url, editor) in self.markupWindows where !FileManager.default.fileExists(atPath: url.path) {
+                    editor.close()
+                }
+                self.scanRecentCaptures()
+            }
+            controller.onCheckUpdates = { [weak self] in self?.checkForUpdates(nil) }
+            controller.onAutomaticUpdates = { [weak self] enabled in self?.updater.automaticallyChecks = enabled }
+            controller.onAbout = { [weak self] in self?.showAbout(nil) }
+            settingsController = controller
+        }
+        refreshMenuState()
+        settingsController?.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func buildStatusItem() {
@@ -234,7 +324,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         self.statusItem = statusItem
 
         if let button = statusItem.button {
-            if let image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: appName) {
+            if let image = NSImage(systemSymbolName: "camera.fill", accessibilityDescription: appName) {
                 image.isTemplate = true
                 button.image = image
             } else {
@@ -244,12 +334,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             button.target = self
             button.action = #selector(statusItemClicked(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.toolTip = "Click to capture (Ctrl+Option+4). Option-click for a scrolling capture (Ctrl+Option+5). Right-click for options."
+            button.toolTip = "SnipGoat — Click to select an area (⌃⌥4). Option-click to scroll (⌃⌥5). Right-click for full screen (⌃⌥3) and history."
         }
 
         let menu = NSMenu()
         menu.delegate = self
 
+        let fullScreenItem = NSMenuItem(title: "Capture Full Screen", action: #selector(fullScreenFromMenu(_:)), keyEquivalent: "3")
+        fullScreenItem.target = self
+        fullScreenItem.keyEquivalentModifierMask = [.control, .option]
+        fullScreenItem.toolTip = "Capture the entire display under the pointer."
+        menu.addItem(fullScreenItem)
         let captureItem = NSMenuItem(
             title: "Capture Selection",
             action: #selector(captureFromMenu(_:)),
@@ -258,6 +353,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         captureItem.target = self
         captureItem.keyEquivalent = "4"
         captureItem.keyEquivalentModifierMask = [.control, .option]
+        captureItem.toolTip = "Click two corners or drag. Right-click first for full screen, or at the second corner for scrolling capture."
         menu.addItem(captureItem)
         let scrollingItem = NSMenuItem(
             title: "Scrolling Capture…",
@@ -270,21 +366,27 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         scrollingItem.toolTip = "Capture a window’s scrolling content as one tall image. Shortcuts: Ctrl+Option+5, or Option-click the menu bar icon."
         menu.addItem(scrollingItem)
         menu.addItem(.separator())
-        let heading = NSMenuItem(title: "Last 48 Hours                         Click to copy", action: nil, keyEquivalent: "")
-        heading.isEnabled = false
+        let heading = NSMenuItem()
+        heading.view = gallery.heading
         menu.addItem(heading)
         let galleryItem = NSMenuItem()
         galleryItem.view = gallery
         menu.addItem(galleryItem)
         menu.addItem(.separator())
+        gallery.onTrash = { [weak self] capture in self?.trashScreenshot(capture) }
+        gallery.onMarkup = { [weak self] capture in
+            self?.menu?.cancelTracking()
+            DispatchQueue.main.async { self?.markUpScreenshot(capture) }
+        }
         gallery.onCopy = { [weak self] url in
             guard let self else { return }
+            let original = NSApp.currentEvent?.modifierFlags.contains(.option) == true
             self.menu?.cancelTracking()
             // Copy after dismissing the gallery so the receiving app keeps focus.
             DispatchQueue.main.async {
                 do {
-                    try ImageClipboard.copy(url)
-                    self.showCopiedConfirmation()
+                    try ImageClipboard.copy(url, includeMarkup: !original)
+                    self.showConfirmation(original ? "✓  Copied original" : "✓  Copied image")
                 } catch {
                     self.presentError("Could not copy that screenshot:\n\(error.localizedDescription)")
                     self.scanRecentCaptures()
@@ -292,39 +394,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             }
         }
 
-        let saveFolderItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        saveFolderItem.isEnabled = false
-        self.saveFolderItem = saveFolderItem
-        menu.addItem(saveFolderItem)
-
-        let chooseFolderItem = NSMenuItem(
-            title: "Choose Save Folder…",
-            action: #selector(chooseSaveFolder(_:)),
-            keyEquivalent: ""
-        )
-        chooseFolderItem.target = self
-        menu.addItem(chooseFolderItem)
-
-        let openFolderItem = NSMenuItem(
-            title: "Open Save Folder",
-            action: #selector(openSaveFolder(_:)),
-            keyEquivalent: ""
-        )
+        let openFolderItem = NSMenuItem(title: "Open Screenshots Folder", action: #selector(openSaveFolder(_:)), keyEquivalent: "")
         openFolderItem.target = self
         menu.addItem(openFolderItem)
-
-        let lastCaptureItem = NSMenuItem(
-            title: "Show Last Capture",
-            action: #selector(openLastCapture(_:)),
-            keyEquivalent: ""
-        )
-        lastCaptureItem.target = self
-        self.lastCaptureItem = lastCaptureItem
-        menu.addItem(lastCaptureItem)
-
+        let settingsItem = NSMenuItem(title: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: ",")
+        settingsItem.target = self
+        settingsMenuItem = settingsItem
+        menu.addItem(settingsItem)
         menu.addItem(.separator())
-
-        let quitItem = NSMenuItem(title: "Quit", action: #selector(quit(_:)), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "Quit SnipGoat", action: #selector(quit(_:)), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
@@ -333,15 +411,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     private func refreshMenuState() {
-        let path = (saveDirectoryURL.path as NSString).abbreviatingWithTildeInPath
-        var shortened = path
-        while ("Folder: " + shortened as NSString).size(withAttributes: [.font: NSFont.menuFont(ofSize: 0)]).width > 280 && shortened.count > 16 {
-            let side = (shortened.count - 2) / 2
-            shortened = String(path.prefix(side)) + "…" + String(path.suffix(side))
-        }
-        saveFolderItem?.title = "Folder: \(shortened)"
-        saveFolderItem?.toolTip = saveDirectoryURL.path
-        lastCaptureItem?.isEnabled = lastCaptureURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        settingsMenuItem?.title = updater.availableUpdate == nil ? "Settings…" : "Settings… (Update Available)"
+        settingsController?.refresh(folder: saveDirectoryURL, version: updater.currentVersion,
+                                    automaticallyChecks: updater.automaticallyChecks,
+                                    updateStatus: updater.status, canCheck: !updater.isBusy)
     }
 
     private func showStatusMenu() {
@@ -360,8 +433,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     private func prepareMenu(for button: NSView) {
         refreshMenuState()
-        recent.removeAll { $0.capturedAt <= Date().addingTimeInterval(-RecentCaptures.lifetime) }
-        gallery.update(recent, error: scanError)
         gallery.prepareHeight(screenHeight: button.window?.screen?.visibleFrame.height ?? 700)
     }
 
@@ -376,7 +447,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private func showValidationWindow() {
         NSApp.setActivationPolicy(.regular)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 700), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "ScreenshotUtility — Gallery Validation"
+        window.title = "SnipGoat — Gallery Validation"
         let open = NSButton(title: "Open Screenshot Menu", target: self, action: #selector(openValidationMenu(_:)))
         open.frame = NSRect(x: 30, y: 630, width: 220, height: 32)
         window.contentView?.addSubview(open)
@@ -419,7 +490,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
                 guard parameterStatus == noErr,
                       hotKeyID.signature == hotKeySignature,
-                      [hotKeyIDValue, escapeHotKeyIDValue, scrollHotKeyIDValue].contains(hotKeyID.id) else {
+                      [hotKeyIDValue, escapeHotKeyIDValue, scrollHotKeyIDValue, fullScreenHotKeyIDValue].contains(hotKeyID.id) else {
                     return OSStatus(eventNotHandledErr)
                 }
 
@@ -427,7 +498,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 DispatchQueue.main.async {
                     let delegate = NSApp.delegate as? AppDelegate
                     switch pressed {
-                    case escapeHotKeyIDValue: delegate?.scrollingCapture.cancel()
+                    case escapeHotKeyIDValue:
+                        delegate?.selectionPicker.cancel()
+                        delegate?.scrollingCapture.cancel()
+                    case fullScreenHotKeyIDValue: delegate?.captureScreenshot(fullScreen: true)
                     case scrollHotKeyIDValue: delegate?.startScrollingCapture()
                     default: delegate?.captureScreenshot()
                     }
@@ -446,18 +520,19 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
     }
 
-    /// Ctrl+Option+4 captures a selection and Ctrl+Option+5 starts a scrolling capture.
     private func registerHotKey() {
         let modifiers = UInt32(optionKey | controlKey)
         let keys: [(code: Int, id: UInt32, name: String)] = [
+            (kVK_ANSI_3, fullScreenHotKeyIDValue, "Ctrl+Option+3"),
             (kVK_ANSI_4, hotKeyIDValue, "Ctrl+Option+4"),
             (kVK_ANSI_5, scrollHotKeyIDValue, "Ctrl+Option+5")
         ]
         for key in keys {
             var reference: EventHotKeyRef?
             let status = RegisterEventHotKey(UInt32(key.code), modifiers, EventHotKeyID(signature: hotKeySignature, id: key.id), GetApplicationEventTarget(), 0, &reference)
-            if key.id == hotKeyIDValue { hotKeyRef = reference } else { scrollHotKeyRef = reference }
-            if status == eventHotKeyExistsErr {
+            if status == noErr, let reference {
+                captureHotKeys.append(reference)
+            } else if status == eventHotKeyExistsErr {
                 presentError("The hotkey \(key.name) is already in use.")
             } else if status != noErr {
                 presentError("Could not register the hotkey \(key.name). Error code: \(status)")
@@ -465,42 +540,71 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
     }
 
-    private func captureScreenshot() {
-        guard !isCapturing else {
+    /// One pulse when capture is activated, whether by a click, menu item, or hotkey.
+    /// Opening the gallery/menu is not capture activation.
+    private func pulseCaptureActivation() {
+        if let button = statusItem?.button { iconPulse.play(around: button) }
+    }
+
+    private func captureScreenshot(fullScreen: Bool = false) {
+        guard !isCapturing, !updater.isInstalling else {
             return
         }
 
         menu?.cancelTracking()
         toast?.orderOut(nil)
+        capturePreview.dismiss()
+        guard let screen = CaptureOverlay.fullScreen() else {
+            presentError("No display is available to capture.")
+            return
+        }
         isCapturing = true
 
-        do {
-            try FileManager.default.createDirectory(at: saveDirectoryURL, withIntermediateDirectories: true)
-        } catch {
-            isCapturing = false
-            presentError("Could not create the screenshot folder:\n\(error.localizedDescription)")
+        if fullScreen {
+            captureRectangle(screen, fromPicker: false)
             return
         }
 
-        let outputURL = newCaptureURL()
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        process.arguments = ["-i", "-s", outputURL.path]
-
-        do {
-            try process.run()
-            process.waitUntilExit()
-            isCapturing = false
-
-            if process.terminationStatus == 0,
-               FileManager.default.fileExists(atPath: outputURL.path) {
-                finishCapture(at: outputURL)
-            } else if process.terminationStatus != 1 {
-                presentError("The screenshot was not saved. screencapture exited with code \(process.terminationStatus).")
+        pulseCaptureActivation()
+        setEscapeHotKey(true)
+        selectionPicker.begin { [weak self] choice in
+            guard let self else { return }
+            self.setEscapeHotKey(false)
+            switch choice {
+            case .image(let rect):
+                self.captureRectangle(rect, fromPicker: true)
+            case .scrolling(let target):
+                // The selection is finished. Enter the normal scrolling flow with its target already set.
+                self.isCapturing = false
+                self.startScrollingCapture(target: target)
+            case nil:
+                self.isCapturing = false
             }
-        } catch {
-            isCapturing = false
-            presentError("Could not start macOS screencapture:\n\(error.localizedDescription)")
+        }
+    }
+
+    private func captureRectangle(_ rect: CGRect, fromPicker: Bool) {
+        // Hide our UI before asking the window server for pixels. The menu also needs
+        // time to finish its dismissal animation when taking a full-screen shot.
+        iconPulse.dismiss()
+        let outputURL = newCaptureURL()
+        Task {
+            defer { isCapturing = false }
+            try? await Task.sleep(for: .milliseconds(fromPicker ? 35 : 150))
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try CaptureResult.capture(rect, to: outputURL)
+                }.value
+                switch result {
+                case .saved:
+                    if !fromPicker { pulseCaptureActivation() }
+                    finishCapture(at: outputURL)
+                case .failed(let status):
+                    presentError("The screenshot was not saved. Check Screen Recording access and your screenshot folder.\n\nscreencapture exited with code \(status).")
+                }
+            } catch {
+                presentError("Could not take a screenshot:\n\(error.localizedDescription)")
+            }
         }
     }
 
@@ -514,13 +618,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     /// Everything that happens once a capture is on disk, whichever kind of capture produced it:
-    /// stamp it for the gallery, make it the last capture, refresh the gallery and copy the image.
+    /// stamp it for the gallery, refresh the gallery and copy the image.
     @discardableResult
     private func finishCapture(at url: URL, pasteboard: NSPasteboard = .general) -> Bool {
         RecentCaptures.recordCapture(at: url)
-        lastCaptureURL = url
         scanRecentCaptures()
         refreshMenuState()
+        if pasteboard.name == NSPasteboard.general.name, let capture = RecentCaptures.capture(at: url, now: Date()) {
+            capturePreview.show(capture) { [weak self] item in self?.markUpScreenshot(item) }
+        }
         do {
             try ImageClipboard.copy(url, to: pasteboard)
             return true
@@ -532,10 +638,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     // MARK: Scrolling capture
 
-    private func startScrollingCapture() {
-        guard !isCapturing else { return }
+    private func startScrollingCapture(target: ScrollTarget? = nil) {
+        guard !isCapturing, !updater.isInstalling else { return }
         menu?.cancelTracking()
         toast?.orderOut(nil)
+        capturePreview.dismiss()
         guard #available(macOS 14.0, *) else {
             presentError("Scrolling capture needs macOS 14 or later.")
             return
@@ -555,8 +662,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             return
         }
         isCapturing = true
+        if target == nil { pulseCaptureActivation() }
         setEscapeHotKey(true)
-        scrollingCapture.start(makeURL: { [weak self] in
+        scrollingCapture.start(target: target, makeURL: { [weak self] in
             guard let self else { throw CocoaError(.fileWriteUnknown) }
             return self.newCaptureURL()
         }) { [weak self] outcome in
@@ -573,9 +681,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             if !finishCapture(at: url) {
                 scrollingCapture.completeReadout(nil)
             } else if details.stoppedAtLimit {
-                scrollingCapture.completeReadout("✓  Copied · stopped at the length limit", for: 3.5)
+                scrollingCapture.completeReadout("Copied · Length limit reached", for: 3.5)
             } else {
-                scrollingCapture.completeReadout("✓  Scrolling capture copied")
+                scrollingCapture.completeReadout("Scrolling capture copied")
             }
             if let note { presentError(note) }
         case .cancelled:
@@ -585,8 +693,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
     }
 
-    /// Escape is claimed system-wide only while a scrolling capture is being picked or is running,
-    /// because the app being captured, not this one, has the keyboard.
+    /// Only claim Escape during a picker or a running scroll. The app underneath may have the keyboard.
     private func setEscapeHotKey(_ enabled: Bool) {
         if enabled, escapeHotKeyRef == nil {
             RegisterEventHotKey(UInt32(kVK_Escape), 0, EventHotKeyID(signature: hotKeySignature, id: escapeHotKeyIDValue), GetApplicationEventTarget(), 0, &escapeHotKeyRef)
@@ -691,9 +798,26 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
     #endif
 
-    private func showCopiedConfirmation() {
-        showConfirmation("✓  Copied image")
+    #if DEBUG
+    /// Developer hook: `--pulse-demo` plays the icon pulse six times and quits. After each one it
+    /// waits on a short process the way a capture waits on screencapture, and reports whether the
+    /// pulse's window was put away during that wait.
+    private func runPulseDemo() {
+        pulseDemoRuns += 1
+        guard pulseDemoRuns <= 6, let button = statusItem?.button, let window = button.window else { return NSApp.terminate(nil) }
+        let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let top = (NSScreen.screens.first?.frame.maxY ?? anchor.maxY) - anchor.maxY
+        print("icon x=\(Int(anchor.midX)) top=\(Int(top)) scale=\(window.backingScaleFactor)")
+        iconPulse.play(around: button)
+        let wait = Process()
+        wait.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        wait.arguments = ["1.2"]
+        try? wait.run()
+        wait.waitUntilExit()
+        print("pulse window put away during the wait: \(!iconPulse.panel.isVisible)")
+        fflush(stdout)
     }
+    #endif
 
     private func showConfirmation(_ text: String, duration: TimeInterval = 1.3) {
         guard let button = statusItem?.button, let window = button.window else { return }
@@ -727,6 +851,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         let dismiss = DispatchWorkItem { [weak panel] in panel?.orderOut(nil) }
         toastDismiss = dismiss
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: dismiss)
+    }
+
+    @objc private func showAbout(_ sender: Any?) {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(nil)
     }
 
     private func presentError(_ message: String, settingsPane: String? = nil) {

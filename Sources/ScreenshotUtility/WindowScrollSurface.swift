@@ -142,7 +142,8 @@ actor WindowScrollSurface: ScrollSurface {
 
     var scale: Double { pixelScale }
 
-    func prepare(legacyScrollBars: Bool) async throws {
+    /// Return the exact on-screen crop after window movement, clipping and pixel rounding.
+    func prepare(legacyScrollBars: Bool) async throws -> CGRect {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let window = content.windows.first(where: { $0.windowID == target.windowID }) else {
             throw WindowScrollSurfaceError.windowUnavailable
@@ -169,7 +170,9 @@ actor WindowScrollSurface: ScrollSurface {
         scrollPoint = CGPoint(x: target.scrollPoint.x + frame.minX - target.windowFrame.minX,
                               y: target.scrollPoint.y + frame.minY - target.windowFrame.minY)
 
-        guard customScroll == nil else { return }
+        let crop = CGRect(x: frame.minX + CGFloat(cropX) / pixelScale, y: frame.minY + CGFloat(cropY) / pixelScale,
+                          width: CGFloat(cropWidth) / pixelScale, height: CGFloat(cropHeight) / pixelScale)
+        guard customScroll == nil else { return crop }
         AXLookup.raiseWindow(pid: target.pid, point: scrollPoint)
         NSRunningApplication(processIdentifier: target.pid)?.activate()
         try await Task.sleep(for: .milliseconds(350))
@@ -177,6 +180,7 @@ actor WindowScrollSurface: ScrollSurface {
         savedCursor = CGEvent(source: nil)?.location
         aimCursor()
         try await Task.sleep(for: .milliseconds(120))
+        return crop
     }
 
     /// Puts the pointer back where the user left it.
