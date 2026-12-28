@@ -86,7 +86,7 @@ final class MarkupWindowController: NSWindowController, NSWindowDelegate {
                                         styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.acceptsMouseMovedEvents = true
-        window.title = "SnipGoat Markup"
+        window.title = "\(AppIdentity.name) Markup"
         window.titlebarSeparatorStyle = .none
         window.titlebarAppearsTransparent = true
         window.contentMinSize = NSSize(width: 650, height: 300)
@@ -197,7 +197,9 @@ final class MarkupWindowController: NSWindowController, NSWindowDelegate {
         toolbar.remove.isEnabled = canvas.selection != nil || count > 0
         toolbar.remove.toolTip = count > 0 ? "Remove last point" : "Remove"
         toolbar.clear.isEnabled = !canvas.artwork.isEmpty || count > 0
-        if canvas.isEditing {
+        if let message = canvas.microphone?.hint {
+            hint.stringValue = message
+        } else if canvas.isEditing {
             hint.stringValue = "Return to finish  ·  Shift-Return for a new line"
         } else if case .stroke = canvas.selection {
             hint.stringValue = "Double-click to comment"
@@ -290,6 +292,7 @@ final class MarkupWindowController: NSWindowController, NSWindowDelegate {
     @objc private func copyResult() { copyImage(original: false) }
 
     private func copyImage(original: Bool) {
+        if canvas.microphone?.stop(then: { [weak self] in self?.copyImage(original: original) }) == true { return }
         canvas.finishEditing()
         if !original { canvas.finishDots() }
         do {
@@ -313,6 +316,7 @@ final class MarkupWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        canvas.microphone?.stopOnFocusLoss()
         toolbar.hideOptions()
         saveNow()
     }
@@ -323,6 +327,7 @@ final class MarkupWindowController: NSWindowController, NSWindowDelegate {
         return saveNow()
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if canvas.microphone?.stop(then: { [weak sender] in sender?.performClose(nil) }) == true { return false }
         if saveBeforeClosing() { return true }
         let alert = NSAlert()
         alert.messageText = "Close without saving your markup?"
@@ -332,6 +337,7 @@ final class MarkupWindowController: NSWindowController, NSWindowDelegate {
         return alert.runModal() == .alertSecondButtonReturn
     }
     func windowWillClose(_ notification: Notification) {
+        canvas.microphone?.cancel()
         saveTimer?.invalidate()
         copyTimer?.invalidate()
         onClose?()

@@ -1,4 +1,4 @@
-# SnipGoat
+# Screenshot Utility
 
 A macOS menu bar utility for full-screen screenshots, rectangular selections and scrolling captures.
 
@@ -13,19 +13,19 @@ A macOS menu bar utility for full-screen screenshots, rectangular selections and
 - Saves PNG screenshots directly into a folder and copies them to the clipboard.
 - Opens the screenshot folder from the menu; Settings lets you choose its location.
 
-New installations save captures to the folder below. Upgrading from ScreenshotUtility preserves its chosen folder or existing Pictures/ScreenshotUtility library; no files are moved or deleted.
+New installations save captures to the folder below. The app keeps your chosen folder and recognizes existing libraries in `Pictures/SnipGoat` and `Pictures/ScreenshotUtility`. It leaves your screenshots in place.
 
 Default for new installations:
 
 ```text
-~/Pictures/SnipGoat
+~/Pictures/Screenshot Utility
 ```
 
 ## Free Mac download
 
-The website release is a signed, notarized app; users do not need Xcode or command line tools. Download availability is announced on the [SnipGoat project page](https://www.artiefischal.com/projects/screenshot-utility/). This source checkout is not itself proof that a release has been published.
+The website release is a signed, notarized app; users do not need Xcode or command line tools. Download availability is announced on the [Screenshot Utility project page](https://www.artiefischal.com/projects/screenshot-utility/). This source checkout is not itself proof that a release has been published.
 
-Finder and macOS dialogs show the camera with Artie in its lens. The menu bar uses a small solid camera. Settings appears on first launch with a short usage guide. It also contains the save-folder preference, update controls and About SnipGoat.
+Finder and macOS dialogs show a white camera with green selection corners around its lens. The menu bar uses a small solid camera. Settings appears on first launch with a short usage guide. It also contains the save-folder preference, update controls and About Screenshot Utility.
 
 ## App updates
 
@@ -46,8 +46,12 @@ make app
 The app bundle is created at:
 
 ```text
-dist/SnipGoat.app
+dist/Screenshot Utility.app
 ```
+
+The app in Finder is **Screenshot Utility**. The bundle identifier, internal executable and update feed retain their original names for compatibility with existing installations.
+
+For the existing update feed, package the signed app as `SnipGoat.app` inside the ZIP. Older updaters require that name. For new installations, package it as `Screenshot Utility.app`. This version accepts either name and rejects archives containing both.
 
 ## Distribution build
 
@@ -61,13 +65,13 @@ make run
 
 ## Install For Daily Use
 
-Build the app, then move `dist/SnipGoat.app` to `/Applications` or `~/Applications` and open it. It is a menu bar app, so it does not show a Dock icon.
+Build the app, then move `dist/Screenshot Utility.app` to `/Applications` or `~/Applications` and open it. It is a menu bar app, so it does not show a Dock icon.
 
 To start it automatically when you sign in:
 
 1. Open System Settings.
 2. Go to General > Login Items & Extensions.
-3. Add `SnipGoat.app` to Open at Login.
+3. Add `Screenshot Utility.app` to Open at Login.
 
 ## First Run Permission
 
@@ -77,9 +81,9 @@ macOS may ask for Screen Recording permission the first time a screenshot is cap
 System Settings > Privacy & Security > Screen & System Audio Recording
 ```
 
-Then allow `SnipGoat` and reopen the app.
+Then allow `Screenshot Utility` and reopen the app.
 
-Scrolling capture also needs Accessibility permission, because it scrolls the other app's window for you. The first time you choose it, macOS shows its standard prompt; turn on `SnipGoat` under:
+Scrolling capture also needs Accessibility permission, because it scrolls the other app's window for you. The first time you choose it, macOS shows its standard prompt; turn on `Screenshot Utility` under:
 
 ```text
 System Settings > Privacy & Security > Accessibility
@@ -91,7 +95,7 @@ macOS ties both permissions to the app's code signature. `make app` signs with a
 
 ## Usage
 
-**Full screen** — Press `Ctrl+Option+3` or right-click the camera and choose **Capture Full Screen**. With multiple displays, SnipGoat captures just the display under the pointer, including its menu bar and Dock when visible.
+**Full screen** — Press `Ctrl+Option+3` or right-click the camera and choose **Capture Full Screen**. With multiple displays, Screenshot Utility captures just the display under the pointer, including its menu bar and Dock when visible.
 
 **Selection** — Click the camera or press `Ctrl+Option+4`. Once the screen dims, you can move the pointer over a page and scroll with two fingers or a mouse wheel before setting the first corner. This uses the same Accessibility access as scrolling capture. Once you press down, the picker stops passing scroll gestures through.
 
@@ -99,7 +103,7 @@ A two-finger **click** uses the Mac’s secondary click, just like the right but
 
 - **Full screen** — Two-finger click before setting a corner to capture the display you clicked.
 - **Normal capture** — Click once to set a corner, let go, move the pointer to preview the box and click the opposite corner. You can also drag and release.
-- **Scrolling capture** — Set the first corner with a normal click, then two-finger click the opposite corner. SnipGoat starts scrolling that region immediately. The box is trimmed to one window. If it misses a window or covers too little of it, the first corner stays put so you can adjust the box.
+- **Scrolling capture** — Set the first corner with a normal click, then two-finger click the opposite corner. Screenshot Utility starts scrolling that region immediately. The box is trimmed to one window. If it misses a window or covers too little of it, the first corner stays put so you can adjust the box.
 
 Press Escape to cancel. Right-clicking the camera itself still opens the menu.
 
@@ -144,7 +148,7 @@ When a capture cannot be trusted, nothing is saved silently. An alert says what 
 - **Another app came in front.** Scrolling only reaches the frontmost window under the pointer, so switching apps or clicking elsewhere mid-capture stops it.
 - **The content repeats too regularly.** With identical rows or an empty grid, sections cannot be told apart from the picture, so their placement rests on the distance requested.
 
-Every attempt is recorded as a few lines of text (no pictures) in `~/Library/Logs/SnipGoat/scrolling-capture.log`, which is the place to look when a capture fails.
+Every attempt is recorded as a few lines of text (no pictures) in `~/Library/Logs/Screenshot Utility/scrolling-capture.log`, which is the place to look when a capture fails.
 
 ### Limitations
 
@@ -162,22 +166,23 @@ Every attempt is recorded as a few lines of text (no pictures) in `~/Library/Log
 
 ## Screenshot Gallery
 
-Right-click or Control-click the camera icon to see the total number of screenshots in the selected save folder. Scroll down through the two-column gallery from newest to oldest. There is no age or count limit. SnipGoat loads thumbnails for the visible rows and one extra row on each side. The capture and folder controls stay visible as you scroll.
+Right-click or Control-click the camera icon to see the total number of screenshots in the selected save folder. Scroll down through the two-column gallery from newest to oldest. There is no age or count limit. Screenshot Utility loads thumbnails for the visible rows and one extra row on each side. The capture and folder controls stay visible as you scroll.
 
 Click a thumbnail to copy the full-resolution image with its annotations and close the menu. Option-click to copy the original. The gallery refreshes when you open it and every second while open. Its outer height stays fixed while the menu is open and is recalculated the next time it opens.
 
 Click the **X** in a thumbnail’s upper-right corner to send that screenshot to the Trash immediately, regardless of age. The gallery stays open and updates its count so you can remove several captures in a row.
 
-SnipGoat records capture time in an extended file attribute. Older app-named PNGs without that attribute use their filesystem creation time when available. Copying one onto a filesystem that resets its creation time can make it appear newer. The gallery ignores unrelated PNGs, hidden files, symbolic links and subfolders.
+Screenshot Utility records capture time in an extended file attribute. Older app-named PNGs without that attribute use their filesystem creation time when available. Copying one onto a filesystem that resets its creation time can make it appear newer. The gallery ignores unrelated PNGs, hidden files, symbolic links and subfolders.
 
 The gallery supports mouse/trackpad scrolling and exposes thumbnails as accessibility buttons. AppKit custom menu views do not support normal arrow-key navigation between thumbnails; the standard menu actions retain their native keyboard behavior.
 
 ## Mark Up a Screenshot
 
-Click the preview that appears in the bottom-right corner after a capture. It stays for five seconds and pauses while you hover over it. Right-click to dismiss it. You can also open any screenshot from the gallery using the **pencil** in its upper-left corner. SnipGoat saves edits automatically.
+Click the preview that appears in the bottom-right corner after a capture. It stays for five seconds and pauses while you hover over it. Right-click to dismiss it. You can also open any screenshot from the gallery using the **pencil** in its upper-left corner. Screenshot Utility saves edits automatically.
 
 - Right-click the canvas to cycle through **Pin → Freehand → Dots → Pin**. On a trackpad, use your Mac's two-finger secondary click.
 - **Pin** places a numbered dot and label. Type a comment and press Return, or leave the label as P1, P2 and so on. Shift-Return starts a new line. Click a label to edit it again.
+- **Dictate a comment** by clicking the microphone inside the open bubble. Allow microphone access the first time. Click the red stop button to review and edit the text, or press Return to finish the comment. Escape cancels the recording. Dictation inserts at the caret or replaces selected text. It works with pins and comments on drawings.
 - Drag a dot to change what it points at. Drag the label into the margin, drag its right edge to change how the text wraps, or drag the leader line to move the dot and label together.
 - Hover over **Freehand** to show its settings below the toolbar. The six stops on the shape correction slider range from **Off** to **Max**. Strong is the default. Higher settings smooth wobbles, straighten nearly straight lines and round out loops when you release the mouse.
 - Turn on **Join** next to the Freehand slider to continue an open line. Start or end the next stroke within 18 screen points of an endpoint. The lines join when you lift your finger. Undo removes just the new part. Join starts off and remembers your choice. To move a line by an endpoint with Join enabled, click to select it first.
@@ -189,7 +194,9 @@ Click the preview that appears in the bottom-right corner after a capture. It st
 - Delete removes the selected annotation. **Clear** removes all annotations. Both actions support Undo.
 - **Copy** puts a flattened image on the clipboard at the original resolution, adding white space only on edges where annotations extend beyond the image. **Copy Original** gives you the original PNG without any markup or margins.
 
-The editable annotations live in a macOS extended attribute on the screenshot. Renaming or trashing the file carries its edits with it. Opening the PNG outside SnipGoat shows the original pixels. Some file systems and transfer tools discard extended attributes. To share the marked-up result, use **Copy** in SnipGoat.
+The editable annotations live in a macOS extended attribute on the screenshot. Renaming or trashing the file carries its edits with it. Opening the PNG outside Screenshot Utility shows the original pixels. Some file systems and transfer tools discard extended attributes. To share the marked-up result, use **Copy** in Screenshot Utility.
+
+The mic uses Apple’s on-device SpeechTranscriber on supported Macs running macOS 26 or later. On first use, macOS may need to download speech files for your language. The app shows live text and finalizes the last words when recording stops. It stops if you switch windows or reach two minutes. Audio stays on your Mac. You can type comments on every supported version of macOS.
 
 ## Clean Up Screenshots
 
@@ -197,7 +204,7 @@ Choose **Settings… → Clean Up Screenshots…** to review the number and comb
 
 Cleanup runs only when you confirm it. It uses the same files and dates as the gallery. Captures exactly 30 days old or newer stay in place, as do files added or changed after the review.
 
-If macOS refuses to move older screenshots to the Trash individually, SnipGoat tries to move them together in a **SnipGoat Cleanup** folder. To restore them, open that folder in the Trash and drag the images back to your save folder. If moving the folder fails, SnipGoat tries to put each image back without overwriting newer files. It reports any remaining folder and offers to show it in Finder. Cleanup never permanently deletes screenshots.
+If macOS refuses to move older screenshots to the Trash individually, Screenshot Utility tries to move them together in a **Screenshot Utility Cleanup** folder. To restore them, open that folder in the Trash and drag the images back to your save folder. If moving the folder fails, Screenshot Utility tries to put each image back without overwriting newer files. It reports any remaining folder and offers to show it in Finder. Cleanup never permanently deletes screenshots.
 
 ## Tests
 

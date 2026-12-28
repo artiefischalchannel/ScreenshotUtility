@@ -33,7 +33,7 @@ final class ScrollSelfTest: NSObject, WKNavigationDelegate {
         let content = NSRect(x: 0, y: 0, width: size.count == 2 ? size[0] : 900, height: size.count == 2 ? size[1] : 700)
         NSApp.setActivationPolicy(.regular)
         let window = NSWindow(contentRect: content, styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "SnipGoat — Scrolling Capture Self-Test"
+        window.title = "\(AppIdentity.name) — Scrolling Capture Self-Test"
         if let screen = NSScreen.main {
             window.setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.minX + 40, y: screen.visibleFrame.maxY - 20))
         }

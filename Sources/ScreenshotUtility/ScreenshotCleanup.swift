@@ -79,7 +79,7 @@ struct ScreenshotCleanup: Sendable {
     private func trashAsFolder(_ denied: [RecentCapture], using trash: (URL) throws -> Void, result: inout Result) {
         let files = FileManager.default
         let parent = denied[0].url.deletingLastPathComponent()
-        let folder = parent.appendingPathComponent("SnipGoat Cleanup \(UUID().uuidString.prefix(8))", isDirectory: true)
+        let folder = parent.appendingPathComponent("\(AppIdentity.name) Cleanup \(UUID().uuidString.prefix(8))", isDirectory: true)
         do {
             try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         } catch {

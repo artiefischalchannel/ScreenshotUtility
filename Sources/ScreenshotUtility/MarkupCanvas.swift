@@ -63,7 +63,19 @@ final class MarkupCanvas: NSView, NSTextViewDelegate {
     private var past: [Markup] = []
     private var future: [Markup] = []
     private var gesture: (mode: Drag, start: CGPoint, before: Markup)?
-    private var edit: (index: Int, field: NSTextView, before: Markup)?
+    private var edit: (index: Int, field: NSTextView, before: Markup, mic: CommentMicButton?)?
+    lazy var makeDictation: CommentMicButton.Factory? = {
+        guard #available(macOS 26, *), CommentDictation.isAvailable else { return nil }
+        return { [weak self] in CommentDictation { [weak self] in self?.window?.isKeyWindow == true } }
+    }()
+    var microphone: CommentMicButton? { edit?.mic }
+    private var displayedArtwork: Markup {
+        guard let edit, let text = edit.mic?.preview else { return artwork }
+        var draft = artwork
+        draft.pins[edit.index].text = text
+        draft.pins[edit.index] = fittingDictation(draft.pins[edit.index])
+        return draft
+    }
     var onChange: (() -> Void)?
     var canUndo: Bool { !dots.isEmpty || !past.isEmpty || edit.map { $0.before != artwork } == true }
     var canRedo: Bool { !undoneDots.isEmpty || (dots.isEmpty && !future.isEmpty && edit == nil) }
@@ -86,7 +98,7 @@ final class MarkupCanvas: NSView, NSTextViewDelegate {
     override var acceptsFirstResponder: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
-        var displayed = artwork
+        var displayed = displayedArtwork
         if let previewCorrection, let i = adjustedStroke {
             displayed.setCorrection(previewCorrection, for: i)
         }
@@ -108,7 +120,8 @@ final class MarkupCanvas: NSView, NSTextViewDelegate {
         border.lineWidth = 0.7
         border.stroke()
         displayed.draw(in: preview.size, selection: selection, hover: hovered,
-                       editing: edit?.index, drawing: gesture?.mode == .draw)
+                       editing: edit?.index, drawing: gesture?.mode == .draw,
+                       microphone: microphone != nil, voicePlaceholder: microphone?.placeholder)
         Markup.drawDotPreview(dots)
         if let selectedShape {
             drawHandles(for: selectedShape, selected: true)
@@ -158,7 +171,9 @@ final class MarkupCanvas: NSView, NSTextViewDelegate {
         }
         // A selected corner wins over a comment anchored at that same point.
         if let selectedShape { addHandles(selectedShape) }
-        let labels = artwork.pins.indices.map { Markup.label(for: artwork.pins[$0], in: preview.size, editing: edit?.index == $0) }
+        let labels = artwork.pins.indices.map {
+            Markup.label(for: artwork.pins[$0], in: preview.size, editing: edit?.index == $0, microphone: microphone != nil)
+        }
         for i in artwork.pins.indices.reversed() {
             let box = labels[i]
             if !artwork.pins[i].text.isEmpty || edit?.index == i {
@@ -195,6 +210,10 @@ final class MarkupCanvas: NSView, NSTextViewDelegate {
     private func updatePointer(_ event: NSEvent) {
         guard gesture == nil else { return }
         let point = convert(event.locationInWindow, from: nil)
+        if microphone?.isActive == true || microphone?.frame.contains(point) == true {
+            NSCursor.arrow.set()
+            return
+        }
         if draftVertex(at: point) != nil {
             NSCursor.openHand.set()
             return
@@ -230,6 +249,7 @@ final class MarkupCanvas: NSView, NSTextViewDelegate {
 
     func choose(_ newTool: Tool) {
         guard gesture == nil, newTool != tool || dots.isEmpty else { return }
+        if microphone?.stop(then: { [weak self] in self?.choose(newTool) }) == true { return }
         finishDots()
         tool = newTool
         deselect()
@@ -284,6 +304,7 @@ final class MarkupCanvas: NSView, NSTextViewDelegate {
 
     func deselect() {
         guard gesture == nil else { return }
+        if microphone?.stop(then: { [weak self] in self?.deselect() }) == true { return }
         finishEditing()
         resetDots()
         strokeHit = nil
@@ -314,6 +335,7 @@ final class MarkupCanvas: NSView, NSTextViewDelegate {
 
     func undoChange() {
         guard gesture == nil else { return }
+        if let microphone, microphone.isActive { microphone.cancel(); return }
         if !dots.isEmpty {
             undoneDots.append(dots)
             dots = dotHistory.popLast() ?? Array(dots.dropLast())
@@ -406,8 +428,16 @@ final class MarkupCanvas: NSView, NSTextViewDelegate {
         field.string = artwork.pins[index].text
         field.setAccessibilityLabel("Comment for P\(artwork.pins[index].number)")
         field.delegate = self
-        edit = (index, field, before)
+        let mic = makeDictation.map { CommentMicButton(field: field, makeSession: $0) }
+        edit = (index, field, before, mic)
         addSubview(field)
+        if let mic {
+            mic.onChange = { [weak self] in
+                self?.positionEditor()
+                self?.changed()
+            }
+            addSubview(mic)
+        }
         positionEditor()
         window?.makeFirstResponder(field)
         field.setSelectedRange(NSRange(location: (field.string as NSString).length, length: 0))
@@ -416,13 +446,18 @@ final class MarkupCanvas: NSView, NSTextViewDelegate {
 
     private func positionEditor() {
         guard let edit else { return }
-        let label = Markup.label(for: artwork.pins[edit.index], in: preview.size, editing: true)
+        let label = Markup.label(for: displayedArtwork.pins[edit.index], in: preview.size, editing: true,
+                                 microphone: edit.mic != nil)
         edit.field.frame = label.text
+        edit.mic?.frame = label.microphone
         scrollToVisible(label.frame.insetBy(dx: -6, dy: -6))
     }
 
     func finishEditing(cancel: Bool = false) {
         guard let current = edit else { return }
+        current.mic?.onChange = nil
+        current.mic?.cancel(keepPreview: !cancel)
+        current.mic?.removeFromSuperview()
         edit = nil
         current.field.delegate = nil
         if window?.firstResponder === current.field { window?.makeFirstResponder(self) }
@@ -440,9 +475,21 @@ final class MarkupCanvas: NSView, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         guard let edit else { return }
+        edit.mic?.clearHint()
         artwork.pins[edit.index].text = edit.field.string
         positionEditor()
         changed()
+    }
+
+    // Give longer dictated comments room before the editor's height limit
+    // rejects an entire utterance, especially for manually narrowed labels.
+    private func fittingDictation(_ original: Markup.Pin) -> Markup.Pin {
+        var pin = original
+        while pin.width < preview.size.width - 8,
+              Markup.label(for: pin, in: preview.size, editing: true, microphone: true).frame.height > bounds.height - 24 {
+            pin.width = min(preview.size.width - 8, max(220, pin.width * 1.5))
+        }
+        return pin
     }
 
     func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange,
@@ -450,7 +497,11 @@ final class MarkupCanvas: NSView, NSTextViewDelegate {
         guard let edit, let replacementString, !replacementString.isEmpty else { return true }
         var pin = artwork.pins[edit.index]
         pin.text = (textView.string as NSString).replacingCharacters(in: affectedCharRange, with: replacementString)
-        return Markup.label(for: pin, in: preview.size, editing: true).frame.height <= bounds.height - 24
+        if edit.mic?.isInserting == true { pin = fittingDictation(pin) }
+        guard Markup.label(for: pin, in: preview.size, editing: true, microphone: edit.mic != nil).frame.height <= bounds.height - 24
+        else { return false }
+        artwork.pins[edit.index].width = pin.width
+        return true
     }
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -474,6 +525,14 @@ final class MarkupCanvas: NSView, NSTextViewDelegate {
 
     override func keyDown(with event: NSEvent) {
         guard gesture == nil else { return }
+        if let microphone, microphone.isActive {
+            switch event.keyCode {
+            case 53: microphone.cancel()
+            case 36, 76: microphone.stop { [weak self] in self?.deselect() }
+            default: super.keyDown(with: event)
+            }
+            return
+        }
         switch event.keyCode {
         case 51, 117: removeSelection()
         case 53: deselect()
@@ -501,6 +560,7 @@ final class MarkupCanvas: NSView, NSTextViewDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if microphone?.stop(then: { [weak self] in self?.deselect() }) == true { return }
         let p = location(event)
         let hadSelection = selection != nil
         finishEditing()

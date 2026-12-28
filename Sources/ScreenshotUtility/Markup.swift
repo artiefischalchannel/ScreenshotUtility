@@ -274,6 +274,7 @@ struct Markup: Equatable, Codable, Sendable {
         let frame: CGRect
         let badge: CGRect
         let text: CGRect
+        var microphone: CGRect { CGRect(x: frame.maxX - 36, y: frame.minY + 3, width: 26, height: 26) }
         var grip: CGRect { CGRect(x: frame.maxX - 6, y: frame.midY - 7, width: 3, height: 14) }
         var resizeArea: CGRect { CGRect(x: frame.maxX - 9, y: frame.minY, width: 13, height: frame.height) }
 
@@ -292,10 +293,10 @@ struct Markup: Equatable, Codable, Sendable {
     private static var red: NSColor { NSColor(srgbRed: 0.88, green: 0.18, blue: 0.15, alpha: 1) }
     static var ink: NSColor { NSColor(srgbRed: 0.09, green: 0.10, blue: 0.13, alpha: 1) }
 
-    static func label(for pin: Pin, in size: CGSize, editing: Bool = false) -> Label {
+    static func label(for pin: Pin, in size: CGSize, editing: Bool = false, microphone: Bool = false) -> Label {
         let badgeWidth = ceil(("P\(pin.number)" as NSString).size(withAttributes: [.font: badgeFont]).width) + 14
         let compact = pin.text.isEmpty && !editing
-        let padding = badgeWidth + 24
+        let padding = badgeWidth + 24 + (editing && microphone ? 28 : 0)
         let width = compact ? badgeWidth + 10 : min(size.width - 8, max(padding + 40, pin.width))
         let textWidth = max(1, width - padding)
         let text = (pin.text + (pin.text.hasSuffix("\n") ? " " : "")) as NSString
@@ -343,7 +344,8 @@ struct Markup: Equatable, Codable, Sendable {
     }
 
     func draw(in size: CGSize, selection: Selection? = nil, hover: Selection? = nil,
-              editing: Int? = nil, drawing: Bool = false) {
+              editing: Int? = nil, drawing: Bool = false, microphone: Bool = false,
+              voicePlaceholder: String? = nil) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
         defer { context.restoreGState() }
@@ -375,7 +377,9 @@ struct Markup: Equatable, Codable, Sendable {
                  width: 3, item: .stroke(index))
         }
 
-        let labels = pins.indices.map { Self.label(for: pins[$0], in: size, editing: editing == $0) }
+        let labels = pins.indices.map {
+            Self.label(for: pins[$0], in: size, editing: editing == $0, microphone: microphone)
+        }
         for (index, pin) in pins.enumerated() {
             line(labels[index].leader(from: pin.point), width: 1.8, item: .pin(index))
             let dot = CGRect(x: pin.point.x - 5, y: pin.point.y - 5, width: 10, height: 10)
@@ -404,11 +408,11 @@ struct Markup: Equatable, Codable, Sendable {
             let textSize = number.size(withAttributes: style)
             number.draw(at: CGPoint(x: label.badge.midX - textSize.width / 2,
                                     y: label.badge.midY - textSize.height / 2), withAttributes: style)
-            if editing != index {
+            if editing != index || (voicePlaceholder != nil && !pin.text.isEmpty) {
                 (pin.text as NSString).draw(with: label.text, options: [.usesLineFragmentOrigin, .usesFontLeading],
                                             attributes: [.foregroundColor: Self.ink, .font: Self.font])
             } else if pin.text.isEmpty {
-                ("Add a comment…" as NSString).draw(in: label.text, withAttributes: [
+                ((voicePlaceholder ?? "Add a comment…") as NSString).draw(in: label.text, withAttributes: [
                     .foregroundColor: Self.ink.withAlphaComponent(0.48), .font: Self.font])
             }
             if let accent, !pin.text.isEmpty || editing == index {

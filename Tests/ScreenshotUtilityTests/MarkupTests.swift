@@ -431,7 +431,7 @@ struct MarkupTests {
             #expect(result.moved == 1)
             #expect(try manager.contentsOfDirectory(atPath: folder.path) == ["test-trash"])
             let group = try #require(manager.contentsOfDirectory(at: trash, includingPropertiesForKeys: nil).first)
-            try #require(group.lastPathComponent.hasPrefix("SnipGoat Cleanup "))
+            try #require(group.lastPathComponent.hasPrefix("Screenshot Utility Cleanup "))
             let moved = group.appendingPathComponent(renamed.lastPathComponent)
             try #require(manager.fileExists(atPath: moved.path))
             #expect(try MarkupStore.load(from: moved) == art)
@@ -911,6 +911,188 @@ struct MarkupTests {
             reopened.canvas.redoChange()
             #expect(try MarkupStore.load(from: capture.url).isEmpty)
             #expect(try Data(contentsOf: capture.url) == raw)
+        }
+    }
+}
+
+extension MarkupTests {
+    @MainActor private final class Voice: CommentDictating {
+        var receive: (@MainActor @Sendable (DictationEvent) -> Void)?
+        var cancelled = false
+        var stops = 0
+        func start(_ update: @escaping @MainActor @Sendable (DictationEvent) -> Void) {
+            receive = update
+            update(.listening)
+        }
+        func stop() { stops += 1; receive?(.finishing) }
+        func cancel() { cancelled = true }
+    }
+
+    @Test func microphoneFitsInsideTheActiveBubbleAndNeverAppearsInTheSavedLabel() throws {
+        try withCapture { capture, _ in
+            let controller = try MarkupWindowController(capture: capture)
+            let canvas = controller.canvas
+            let pointer = Pointer(canvas: canvas)
+            canvas.makeDictation = { Voice() }
+            pointer.click(CGPoint(x: 100, y: 230))
+            let button = try #require(canvas.microphone)
+            let field = try #require(canvas.subviews.compactMap { $0 as? NSTextView }.first)
+            var pin = canvas.artwork.pins[0]
+            let label = Markup.label(for: pin, in: canvas.imageRect.size, editing: true, microphone: true)
+            #expect(label.frame.contains(button.frame))
+            #expect(!button.frame.intersects(field.frame))
+            #expect(!button.frame.intersects(label.resizeArea))
+            #expect(button.toolTip == "Dictate comment")
+            pin.width = 108
+            let small = Markup.label(for: pin, in: canvas.imageRect.size, editing: true, microphone: true)
+            #expect(small.text.width >= 40 && !small.microphone.intersects(small.text))
+            #expect(Markup.label(for: pin, in: canvas.imageRect.size).frame == Markup.label(for: pin, in: canvas.imageRect.size, microphone: true).frame)
+            canvas.deselect()
+            #expect(button.superview == nil && canvas.microphone == nil)
+            canvas.makeDictation = nil
+            pointer.click(CGPoint(x: 300, y: 300))
+            #expect(canvas.isEditing && canvas.microphone == nil)
+        }
+    }
+
+    @Test func dictationReplacesOnlyTheSelectionAndSavesOnlyTheFinalText() throws {
+        try withCapture { capture, raw in
+            let controller = try MarkupWindowController(capture: capture)
+            let canvas = controller.canvas
+            let voice = Voice()
+            canvas.makeDictation = { voice }
+            Pointer(canvas: canvas).click(CGPoint(x: 200, y: 180))
+            let field = try #require(canvas.subviews.compactMap { $0 as? NSTextView }.first)
+            let original = "🐐 Move this left."
+            field.insertText(original, replacementRange: field.selectedRange())
+            field.setSelectedRange((original as NSString).range(of: "left"))
+            let button = try #require(canvas.microphone)
+            button.performClick(nil)
+            #expect(button.isActive && field.isHidden)
+            #expect(button.toolTip == "Stop dictation")
+            voice.receive?(.preview("write"))
+            #expect(button.preview == "🐐 Move this write.")
+            #expect(controller.saveNow())
+            #expect(try MarkupStore.load(from: capture.url).pins[0].text == original)
+            button.performClick(nil)
+            #expect(voice.stops == 1 && button.isActive)
+            voice.receive?(.finished("right."))
+            #expect(!button.isActive && !field.isHidden)
+            #expect(field.string == "🐐 Move this right.")
+            #expect(controller.window?.firstResponder === field)
+            #expect(canvas.artwork.pins[0].text == field.string)
+            field.insertText(" a little", replacementRange: field.selectedRange())
+            #expect(field.string == "🐐 Move this right a little.")
+            canvas.deselect()
+            #expect(try MarkupStore.load(from: capture.url).pins[0].text == "🐐 Move this right a little.")
+            #expect(try Data(contentsOf: capture.url) == raw)
+        }
+    }
+
+    @Test func cancelledVoiceCannotChangeThisOrTheNextComment() throws {
+        try withCapture { capture, _ in
+            let controller = try MarkupWindowController(capture: capture)
+            let canvas = controller.canvas
+            let pointer = Pointer(canvas: canvas)
+            let first = Voice()
+            canvas.makeDictation = { first }
+            pointer.click(CGPoint(x: 130, y: 100))
+            let field = try #require(canvas.subviews.compactMap { $0 as? NSTextView }.first)
+            field.insertText("Keep this", replacementRange: field.selectedRange())
+            let button = try #require(canvas.microphone)
+            button.performClick(nil)
+            first.receive?(.preview("change"))
+            #expect(button.preview == "Keep this change")
+            pointer.escape()
+            #expect(first.cancelled && field.string == "Keep this" && !field.isHidden)
+            #expect(canvas.isEditing)
+            canvas.deselect()
+            let second = Voice()
+            canvas.makeDictation = { second }
+            pointer.click(CGPoint(x: 490, y: 280))
+            canvas.microphone?.performClick(nil)
+            first.receive?(.finished("Late result"))
+            #expect(canvas.artwork.pins.map(\.text) == ["Keep this", ""])
+            second.receive?(.failed("Microphone unavailable"))
+            #expect(canvas.isEditing && canvas.microphone?.hint == "Microphone unavailable")
+            #expect(canvas.microphone?.isActive == false)
+            #expect(canvas.artwork.pins[1].text.isEmpty)
+        }
+    }
+
+    @Test func drawingCommentWaitsForDictationOnReturnOrClickAway() throws {
+        for useReturn in [true, false] {
+            try withCapture { capture, _ in
+                let controller = try MarkupWindowController(capture: capture)
+                let canvas = controller.canvas
+                let pointer = Pointer(canvas: canvas)
+                let voice = Voice()
+                canvas.makeDictation = { voice }
+                canvas.choose(.freehand)
+                pointer.drag(CGPoint(x: 120, y: 220), to: CGPoint(x: 455, y: 220))
+                pointer.doubleClick(CGPoint(x: 270, y: 220))
+                let mic = try #require(canvas.microphone)
+                mic.performClick(nil)
+                voice.receive?(.preview("Move"))
+                if useReturn { pointer.enter() } else { pointer.click(CGPoint(x: 470, y: 320)) }
+                #expect(voice.stops == 1 && canvas.isEditing)
+                voice.receive?(.finished("Move this line."))
+                #expect(!canvas.isEditing && canvas.microphone == nil)
+                #expect(canvas.artwork.pins.first?.attachedStroke == 0 && canvas.artwork.strokes.count == 1)
+                #expect(try MarkupStore.load(from: capture.url).pins.first?.text == "Move this line.")
+                canvas.undoChange()
+                #expect(canvas.artwork.pins.isEmpty && canvas.artwork.strokes.count == 1)
+                canvas.redoChange()
+                #expect(canvas.artwork.pins.first?.text == "Move this line.")
+            }
+        }
+    }
+
+    @Test func switchingWindowsStopsVoiceAndSilenceLeavesTheCommentAlone() throws {
+        try withCapture { capture, _ in
+            let controller = try MarkupWindowController(capture: capture)
+            let canvas = controller.canvas, voice = Voice()
+            canvas.makeDictation = { voice }
+            Pointer(canvas: canvas).click(CGPoint(x: 240, y: 200))
+            let field = try #require(canvas.subviews.compactMap { $0 as? NSTextView }.first)
+            field.insertText("Title", replacementRange: field.selectedRange())
+            field.selectAll(nil)
+            let button = try #require(canvas.microphone)
+            button.performClick(nil)
+            controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+            #expect(voice.stops == 1)
+            voice.receive?(.finished("  "))
+            #expect(field.string == "Title" && !button.isActive)
+            #expect(button.hint?.contains("No speech") == true)
+            field.insertText("Heading", replacementRange: field.selectedRange())
+            #expect(field.string == "Heading" && button.hint == nil)
+        }
+    }
+
+    @Test func aNarrowPinExpandsToFitLongDictationOnlyWhenAccepted() throws {
+        try withCapture { capture, _ in
+            var original = Markup()
+            original.placePin(at: CGPoint(x: 200, y: 120), in: CGSize(width: 960, height: 600))
+            original.pins[0].width = 108
+            original.pins[0].text = "Title"
+            try MarkupStore.save(original, for: capture)
+            let editor = try MarkupWindowController(capture: capture)
+            let canvas = editor.canvas, voice = Voice()
+            canvas.makeDictation = { voice }
+            let box = Markup.label(for: original.pins[0], in: canvas.imageRect.size)
+            Pointer(canvas: canvas).click(CGPoint(x: box.badge.midX, y: box.badge.midY))
+            let mic = try #require(canvas.microphone)
+            mic.performClick(nil)
+            let note = String(repeating: "Move the title to the right. ", count: 22).trimmingCharacters(in: .whitespaces)
+            voice.receive?(.preview(note))
+            #expect(canvas.artwork == original)
+            mic.performClick(nil)
+            voice.receive?(.finished(note))
+            #expect(canvas.artwork.pins[0].width > 108)
+            #expect(canvas.artwork.pins[0].text == "Title " + note)
+            canvas.deselect()
+            canvas.undoChange()
+            #expect(canvas.artwork == original)
         }
     }
 }

@@ -174,7 +174,7 @@ struct GalleryTests {
             }
             #expect(attempts.count == 2)
             #expect(attempts.first?.resolvingSymlinksInPath() == locked.resolvingSymlinksInPath())
-            #expect(attempts.last?.lastPathComponent.hasPrefix("SnipGoat Cleanup ") == true)
+            #expect(attempts.last?.lastPathComponent.hasPrefix("Screenshot Utility Cleanup ") == true)
             #expect(result.moved == 0)
             #expect(result.skipped == 3)
             #expect(result.failed == 1)

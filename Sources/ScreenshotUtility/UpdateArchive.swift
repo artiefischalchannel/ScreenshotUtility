@@ -1,9 +1,9 @@
 import Foundation
 
-/// SnipGoat releases are small, plain ZIPs with one app and optional macOS metadata.
+/// Releases are small, plain ZIPs with one app and optional macOS metadata.
 /// Inspect the directory AND local names before giving an archive to ditto.
 enum UpdateArchive {
-    static func validate(_ data: Data) throws {
+    static func validate(_ data: Data) throws -> String {
         func fail() -> UpdateInstaller.Failure {
             .init(message: "The update archive contains an unsupported or unsafe entry.")
         }
@@ -31,6 +31,7 @@ enum UpdateArchive {
         var offset = directoryStart
         var expanded = 0
         var names = Set<String>()
+        var bundleName: String?
         for _ in 0..<count {
             guard try u32(offset) == 0x02014b50 else { throw fail() }
             let flags = try u16(offset + 8)
@@ -49,8 +50,14 @@ enum UpdateArchive {
             guard !name.hasPrefix("/"), !name.contains("\\"), !name.contains(":"),
                   !name.unicodeScalars.contains(where: { $0.value < 32 }),
                   !components.contains(".."), !components.contains("."),
-                  ["SnipGoat.app", "__MACOSX"].contains(String(components[0])),
                   names.insert(name.lowercased()).inserted else { throw fail() }
+            // A release may use the original or the new Finder name, never both.
+            let root = String(components[0])
+            if root != "__MACOSX" {
+                guard root == AppIdentity.bundleName || root == AppIdentity.legacyBundleName,
+                      bundleName == nil || bundleName == root else { throw fail() }
+                bundleName = root
+            }
             let type = (attributes >> 16) & 0o170000
             guard [0, 0o040000, 0o100000].contains(type) else { throw fail() } // no links, devices, FIFOs
             expanded += uncompressed
@@ -63,6 +70,8 @@ enum UpdateArchive {
                   data[(local + 30)..<(local + 30 + length)] == data[(offset + 46)..<(offset + 46 + length)] else { throw fail() }
             offset = next
         }
-        guard offset == end, names.contains("snipgoat.app/contents/info.plist") else { throw fail() }
+        guard offset == end, let bundleName,
+              names.contains(bundleName.lowercased() + "/contents/info.plist") else { throw fail() }
+        return bundleName
     }
 }
