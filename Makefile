@@ -7,7 +7,7 @@ app:
 	bash Scripts/build-app.sh
 
 run:
-	swift run ScreenshotUtility
+	swift run SnipGoat
 
 clean:
 	rm -rf .build dist
