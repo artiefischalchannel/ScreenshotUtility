@@ -5,23 +5,23 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>SnipGoat</string>
+	<string>Screenshot Utility</string>
 	<key>CFBundleExecutable</key>
 	<string>SnipGoat</string>
 	<key>CFBundleIconFile</key>
-	<string>SnipGoat</string>
+	<string>ScreenshotUtility</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.artiefischal.snipgoat</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>SnipGoat</string>
+	<string>Screenshot Utility</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.6</string>
+	<string>1.0.7</string>
 	<key>CFBundleVersion</key>
-	<string>7</string>
+	<string>8</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>
@@ -32,6 +32,8 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 Artie Fischal.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Screenshot Utility uses the microphone when you click the mic in a comment. Speech is transcribed on this Mac.</string>
 	<key>SnipGoatTeamID</key>
 	<string>YSDHLRM8J9</string>
 	<key>SnipGoatUpdateFeedURL</key>
