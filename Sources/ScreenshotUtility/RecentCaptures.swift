@@ -6,6 +6,8 @@ struct RecentCapture: Equatable, Sendable {
     let capturedAt: Date
     let modifiedAt: Date
     let size: Int
+    var fileIdentifier: Data?
+    var attributesModifiedAt: Date?
 }
 
 struct CaptureScan: Sendable {
@@ -14,8 +16,12 @@ struct CaptureScan: Sendable {
 }
 
 enum RecentCaptures {
-    static let lifetime: TimeInterval = 48 * 60 * 60
     static let timestampAttribute = "local.screenshotutility.capturedAt"
+    private static let keys: Set<URLResourceKey> = [
+        .isRegularFileKey, .isSymbolicLinkKey, .isHiddenKey, .creationDateKey,
+        .contentModificationDateKey, .attributeModificationDateKey, .fileSizeKey, .fileResourceIdentifierKey
+    ]
+    private static let legacyName = #"^Screenshot-\d{4}-\d{2}-\d{2}-\d{2}\.\d{2}\.\d{2}(?:-[A-Fa-f0-9-]+)?\.png$"#
 
     // Extended attributes preserve an unambiguous capture instant across restarts and renames.
     // If the volume cannot store them, the original file's creation date remains a fallback.
@@ -38,24 +44,8 @@ enum RecentCaptures {
 
     static func scan(folder: URL, now: Date = Date()) -> CaptureScan {
         do {
-            let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .creationDateKey, .contentModificationDateKey, .fileSizeKey]
             let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
-            let captures = files.compactMap { url -> RecentCapture? in
-                guard url.pathExtension.lowercased() == "png",
-                      let values = try? url.resourceValues(forKeys: keys),
-                      values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
-                let recorded = recordedDate(at: url)
-                let legacyName = url.lastPathComponent.range(of: #"^Screenshot-\d{4}-\d{2}-\d{2}-\d{2}\.\d{2}\.\d{2}(?:-[A-Fa-f0-9-]+)?\.png$"#, options: .regularExpression) != nil
-                guard recorded != nil || legacyName else { return nil }
-                // Do not reject legacy captures merely because filename time and birth time
-                // differ (selection delay, timezone changes and DST all cause differences).
-                guard let date = recorded ?? values.creationDate ?? legacyDate(url) else { return nil }
-                // Compare on the persisted epoch timebase. Date's reference-date
-                // conversion can otherwise round exact now/48-hour boundaries differently.
-                let age = now.timeIntervalSince1970 - date.timeIntervalSince1970
-                guard age >= 0, age < lifetime else { return nil }
-                return RecentCapture(url: url, capturedAt: date, modifiedAt: values.contentModificationDate ?? date, size: values.fileSize ?? 0)
-            }.sorted { a, b in
+            let captures = files.compactMap { capture(at: $0, now: now) }.sorted { a, b in
                 a.capturedAt == b.capturedAt ? a.url.lastPathComponent > b.url.lastPathComponent : a.capturedAt > b.capturedAt
             }
             return CaptureScan(captures: captures)
@@ -64,6 +54,20 @@ enum RecentCaptures {
         } catch {
             return CaptureScan(captures: [], error: "Can’t read the save folder")
         }
+    }
+
+    static func capture(at url: URL, now: Date) -> RecentCapture? {
+        guard url.pathExtension.lowercased() == "png",
+              let values = try? url.resourceValues(forKeys: keys),
+              values.isRegularFile == true, values.isSymbolicLink == false, values.isHidden != true else { return nil }
+        let recorded = recordedDate(at: url)
+        guard recorded != nil || url.lastPathComponent.range(of: legacyName, options: .regularExpression) != nil else { return nil }
+        // Legacy capture names can disagree with creation time after a timezone change or selection delay.
+        guard let date = recorded ?? values.creationDate ?? legacyDate(url),
+              date.timeIntervalSince1970 <= now.timeIntervalSince1970 else { return nil }
+        return RecentCapture(url: url, capturedAt: date, modifiedAt: values.contentModificationDate ?? date,
+                             size: values.fileSize ?? 0, fileIdentifier: values.fileResourceIdentifier as? Data,
+                             attributesModifiedAt: values.attributeModificationDate)
     }
 
     private static func legacyDate(_ url: URL) -> Date? {

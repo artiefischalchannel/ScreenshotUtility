@@ -9,14 +9,23 @@ enum ImageClipboard {
     static let lazyTIFFPixelThreshold = 24_000_000
     private static var provider: LazyTIFFProvider?
 
-    static func copy(_ url: URL, to pasteboard: NSPasteboard = .general, lazyTIFFAbove threshold: Int = lazyTIFFPixelThreshold) throws {
-        let data = try Data(contentsOf: url)
+    static func copy(_ url: URL, to pasteboard: NSPasteboard = .general, lazyTIFFAbove threshold: Int = lazyTIFFPixelThreshold,
+                     includeMarkup: Bool = true) throws {
+        let artwork = includeMarkup ? try MarkupStore.load(from: url) : Markup()
+        try copyPNG(Data(contentsOf: url), artwork: artwork, to: pasteboard, lazyTIFFAbove: threshold)
+    }
+
+    static func copyPNG(_ data: Data, artwork: Markup, to pasteboard: NSPasteboard = .general,
+                        lazyTIFFAbove threshold: Int = lazyTIFFPixelThreshold) throws {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             throw CocoaError(.fileReadCorruptFile)
         }
+        let size = Markup.canvasSize(pixels: CGSize(width: image.width, height: image.height))
+        let cgImage = artwork.isEmpty ? image : try artwork.render(over: image, size: size)
+        let png = artwork.isEmpty ? data : try Markup.png(cgImage)
         let item = NSPasteboardItem()
-        item.setData(data, forType: NSPasteboard.PasteboardType("public.png"))
+        item.setData(png, forType: NSPasteboard.PasteboardType("public.png"))
         var lazy: LazyTIFFProvider?
         if cgImage.width * cgImage.height > threshold {
             let provider = LazyTIFFProvider(image: cgImage)

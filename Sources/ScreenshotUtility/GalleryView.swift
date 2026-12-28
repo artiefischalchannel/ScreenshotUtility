@@ -20,25 +20,112 @@ private final class FlippedView: NSView {
 }
 
 @MainActor
-private final class CaptureTile: NSButton {
+final class GalleryActionButton: NSButton {
+    private let isPencil: Bool
+    static let editIcon = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
+            .applying(.init(paletteColors: [.white])))
+
+    init(isPencil: Bool) {
+        self.isPencil = isPencil
+        super.init(frame: .zero)
+        isBordered = false
+        title = ""
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { needsDisplay = true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let hover = window.map { visibleRect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
+        let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: 2, dy: 2))
+        let accent: NSColor = isPencil ? .appGreen : .systemRed
+        let background = isEnabled && (hover || isHighlighted) ? accent : .black
+        background.withAlphaComponent(isEnabled ? (hover ? 0.95 : 0.68) : 0.32).setFill()
+        circle.fill()
+        NSColor.white.withAlphaComponent(0.65).setStroke()
+        circle.lineWidth = 0.75
+        circle.stroke()
+        if isPencil {
+            Self.editIcon?.draw(in: bounds.insetBy(dx: 5.5, dy: 5.5))
+            return
+        }
+        let mark = NSBezierPath()
+        mark.lineWidth = 1.7
+        mark.lineCapStyle = .round
+        for offset: CGFloat in [-3.4, 3.4] {
+            mark.move(to: NSPoint(x: bounds.midX - 3.4, y: bounds.midY + offset))
+            mark.line(to: NSPoint(x: bounds.midX + 3.4, y: bounds.midY - offset))
+        }
+        NSColor.white.setStroke()
+        mark.stroke()
+    }
+}
+
+@MainActor
+final class CaptureTile: NSView {
     let capture: RecentCapture
-    var preview: NSImage?
+    let copyButton = NSButton()
+    let trashButton: NSButton = GalleryActionButton(isPencil: false)
+    let markupButton: NSButton = GalleryActionButton(isPencil: true)
+    private var preview: NSImage?
+    private var previewFailed = false
+    var isTrashing = false {
+        didSet {
+            copyButton.isEnabled = !isTrashing && !previewFailed
+            markupButton.isEnabled = copyButton.isEnabled
+            trashButton.isEnabled = !isTrashing
+        }
+    }
     /// The preview shows only the top of a very tall (scrolling) capture.
-    var isLong = false
-    var failed = false
-    var requested = false
+    private var isLong = false
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.doesRelativeDateFormatting = true
+        formatter.dateStyle = .short
+        formatter.timeStyle = .short
+        return formatter
+    }()
 
     init(capture: RecentCapture, frame: NSRect) {
         self.capture = capture
         super.init(frame: frame)
-        isBordered = false
-        title = ""
         let date = DateFormatter.localizedString(from: capture.capturedAt, dateStyle: .short, timeStyle: .short)
-        toolTip = "\(capture.url.lastPathComponent)\n\(date) — Click to copy image"
-        setAccessibilityLabel("Screenshot, \(date)")
-        setAccessibilityHelp("Copy the full image to the clipboard")
+        // Sibling buttons give the X its own hit target and accessibility action.
+        copyButton.frame = bounds
+        copyButton.isTransparent = true
+        copyButton.toolTip = "\(capture.url.lastPathComponent)\n\(date) — Click to copy, Option-click for the original"
+        copyButton.setAccessibilityLabel("Screenshot, \(date)")
+        copyButton.setAccessibilityHelp("Copy the full image to the clipboard")
+        addSubview(copyButton)
+        markupButton.frame = NSRect(x: 4, y: 4, width: 24, height: 24)
+        markupButton.toolTip = "Mark Up Screenshot"
+        markupButton.setAccessibilityLabel("Mark up \(capture.url.lastPathComponent)")
+        addSubview(markupButton)
+        trashButton.frame = NSRect(x: bounds.width - 28, y: 4, width: 24, height: 24)
+        trashButton.toolTip = "Move to Trash"
+        trashButton.setAccessibilityLabel("Move \(capture.url.lastPathComponent) to Trash")
+        addSubview(trashButton)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    func showPreview(_ image: CGImage?) {
+        if let image {
+            preview = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+            isLong = GalleryView.isLongPreview(image)
+        } else {
+            previewFailed = true
+            copyButton.isEnabled = false
+            markupButton.isEnabled = false
+            copyButton.setAccessibilityLabel("Screenshot preview unavailable")
+        }
+        needsDisplay = true
+    }
     override var isFlipped: Bool { true }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -56,7 +143,7 @@ private final class CaptureTile: NSButton {
         NSColor.quaternaryLabelColor.withAlphaComponent(0.13).setFill()
         path.fill()
         let hover = window.map { bounds.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) && visibleRect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
-        (hover ? NSColor.controlAccentColor : NSColor.separatorColor).setStroke()
+        (hover ? NSColor.appGreen : NSColor.separatorColor).setStroke()
         path.lineWidth = hover ? 2 : 0.5
         path.stroke()
         if let preview {
@@ -73,14 +160,10 @@ private final class CaptureTile: NSButton {
                 drawLabel("↕", in: badge.offsetBy(dx: 0, dy: 1), color: .white)
             }
         } else {
-            let message = failed ? "Can’t preview" : "Loading…"
+            let message = previewFailed ? "Can’t preview" : "Loading…"
             drawLabel(message, in: well, color: .secondaryLabelColor, centeredVertically: true)
         }
-        let formatter = DateFormatter()
-        formatter.doesRelativeDateFormatting = true
-        formatter.dateStyle = .short
-        formatter.timeStyle = .short
-        drawLabel(formatter.string(from: capture.capturedAt), in: NSRect(x: 0, y: 120, width: bounds.width, height: 16), color: .secondaryLabelColor)
+        drawLabel(Self.dateFormatter.string(from: capture.capturedAt), in: NSRect(x: 0, y: 120, width: bounds.width, height: 16), color: .secondaryLabelColor)
     }
     private func drawLabel(_ text: String, in rect: NSRect, color: NSColor, centeredVertically: Bool = false) {
         let paragraph = NSMutableParagraphStyle()
@@ -95,20 +178,36 @@ private final class CaptureTile: NSButton {
 @MainActor
 final class GalleryView: NSView {
     static let width: CGFloat = 392
+    let heading = NSView(frame: NSRect(x: 0, y: 0, width: GalleryView.width, height: 24))
+    private let title = NSTextField(labelWithString: "Screenshots (0)")
+    private let hint = NSTextField(labelWithString: "Click to copy  ·  ⌥ for original")
+    private static let emptyMessage = "No screenshots in this folder"
+    private let rowHeight: CGFloat = 144
     private let scroll = GalleryScrollView()
     private let document = FlippedView()
-    private let empty = NSTextField(labelWithString: "No screenshots in the last 48 hours")
-    private var tiles: [CaptureTile] = []
-    private let thumbnailQueue = DispatchQueue(label: "ScreenshotUtility.thumbnails", qos: .userInitiated)
-    private let cache = NSCache<NSString, NSImage>()
-    private var generation = 0
-    private var longPreviews: Set<String> = []
+    private let empty = NSTextField(labelWithString: GalleryView.emptyMessage)
+    private var tiles: [Int: CaptureTile] = [:]
+    private let thumbnailQueue = DispatchQueue(label: "SnipGoat.thumbnails", qos: .userInitiated)
+    private let cache = NSCache<NSString, CGImage>()
     private var captures: [RecentCapture] = []
+    private var pendingTrash: Set<URL> = []
+    private var gridHeight: CGFloat { CGFloat((captures.count + 1) / 2) * rowHeight + 12 }
     private var message: String?
     var onCopy: ((URL) -> Void)?
+    var onMarkup: ((RecentCapture) -> Void)?
+    var onTrash: ((RecentCapture) -> Void)?
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: 330))
+        title.font = .systemFont(ofSize: 12, weight: .semibold)
+        title.frame = NSRect(x: 14, y: 4, width: 194, height: 16)
+        hint.font = .systemFont(ofSize: 12)
+        hint.textColor = .secondaryLabelColor
+        hint.alignment = .right
+        hint.frame = NSRect(x: Self.width - 184, y: 4, width: 170, height: 16)
+        hint.isHidden = true
+        heading.addSubview(title)
+        heading.addSubview(hint)
         scroll.frame = bounds
         scroll.autoresizingMask = [.width, .height]
         scroll.hasVerticalScroller = true
@@ -129,39 +228,39 @@ final class GalleryView: NSView {
     func prepareHeight(screenHeight: CGFloat) {
         // Only call before menu tracking starts. Contents may change while tracking,
         // but the outer view must retain the same dimensions until the next open.
-        let content = captures.isEmpty ? 110 : CGFloat((captures.count + 1) / 2) * 144 + 12
-        frame.size.height = max(48, min(content, 330, screenHeight - 260))
-        document.frame.size.height = max(frame.height, captures.isEmpty ? 0 : CGFloat((captures.count + 1) / 2) * 144 + 12)
-        let maxY = max(0, document.bounds.height - scroll.contentView.bounds.height)
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: min(maxY, scroll.contentView.bounds.minY)))
-        scroll.reflectScrolledClipView(scroll.contentView)
-        layoutEmpty()
+        let content = captures.isEmpty ? 110 : gridHeight
+        // Reserve room for all three capture commands above the gallery on short displays.
+        frame.size.height = max(48, min(content, 330, screenHeight - 224))
+        layoutGallery(at: scroll.contentView.bounds.minY)
     }
 
-    func update(_ captures: [RecentCapture], error: String?) {
+    func update(_ captures: [RecentCapture], error: String?, preservePosition: Bool = true) {
         guard self.captures != captures || message != error else { return }
+        // Stay at the newest captures at the top. Further down, keep the same row in
+        // view when a refresh inserts or removes screenshots above it.
+        var y = preservePosition ? scroll.contentView.bounds.minY : 0
+        let anchorIndex = Int(y / rowHeight) * 2
+        if y > 0, self.captures.indices.contains(anchorIndex) {
+            let anchor = self.captures[anchorIndex].url
+            if let index = captures.firstIndex(where: { $0.url == anchor }) {
+                y = CGFloat(index / 2) * rowHeight + y.truncatingRemainder(dividingBy: rowHeight)
+            }
+        }
         self.captures = captures
         message = error
-        generation += 1
-        let anchorIndex = Int(scroll.contentView.bounds.minY / 144) * 2
-        let anchor = tiles.indices.contains(anchorIndex) ? tiles[anchorIndex].capture.url : nil
-        let offset = scroll.contentView.bounds.minY.truncatingRemainder(dividingBy: 144)
-        tiles.forEach { $0.removeFromSuperview() }
-        tiles = captures.enumerated().map { index, capture in
-            let tile = CaptureTile(capture: capture, frame: NSRect(x: 14 + (index % 2) * 188, y: 6 + (index / 2) * 144, width: 176, height: 136))
-            tile.target = self
-            tile.action = #selector(copyTile(_:))
-            document.addSubview(tile)
-            return tile
-        }
-        document.frame = NSRect(x: 0, y: 0, width: Self.width, height: max(bounds.height, CGFloat((captures.count + 1) / 2) * 144 + 12))
-        if let anchor, let index = captures.firstIndex(where: { $0.url == anchor }) {
-            scroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, document.bounds.height - scroll.contentSize.height), CGFloat(index / 2) * 144 + offset)))
-        } else { scroll.contentView.scroll(to: .zero) }
+        title.stringValue = error == nil ? "Screenshots (\(captures.count.formatted()))" : "Screenshots"
+        hint.isHidden = captures.isEmpty
+        empty.stringValue = error ?? Self.emptyMessage
+        layoutGallery(at: y)
+    }
+
+    private func layoutGallery(at y: CGFloat) {
+        document.frame = NSRect(x: 0, y: 0, width: Self.width, height: max(bounds.height, gridHeight))
+        let maxY = max(0, document.bounds.height - scroll.contentView.bounds.height)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: min(maxY, max(0, y))))
         scroll.reflectScrolledClipView(scroll.contentView)
-        empty.stringValue = error ?? "No screenshots in the last 48 hours"
         layoutEmpty()
-        loadVisibleThumbnails()
+        updateVisibleTiles()
     }
 
     override func layout() {
@@ -175,13 +274,44 @@ final class GalleryView: NSView {
     }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil { loadVisibleThumbnails() }
+        if window != nil { updateVisibleTiles() }
     }
     @objc private func scrolled() {
-        tiles.forEach { $0.needsDisplay = true }
-        loadVisibleThumbnails()
+        updateVisibleTiles()
+        for tile in tiles.values {
+            tile.needsDisplay = true
+            tile.trashButton.needsDisplay = true
+            tile.markupButton.needsDisplay = true
+        }
     }
-    @objc private func copyTile(_ tile: CaptureTile) { onCopy?(tile.capture.url) }
+    @objc private func copyTile(_ sender: NSButton) {
+        guard let tile = sender.superview as? CaptureTile, tile.superview === document, !tile.isTrashing else { return }
+        onCopy?(tile.capture.url)
+    }
+
+    @objc private func markUpTile(_ sender: NSButton) {
+        guard let tile = sender.superview as? CaptureTile, tile.superview === document, !tile.isTrashing else { return }
+        onMarkup?(tile.capture)
+    }
+
+    @objc private func trashTile(_ sender: NSButton) {
+        guard let onTrash, let tile = sender.superview as? CaptureTile, tile.superview === document,
+              pendingTrash.insert(tile.capture.url).inserted else { return }
+        tile.isTrashing = true
+        onTrash(tile.capture)
+    }
+
+    func finishTrash(_ capture: RecentCapture, moved: Bool) {
+        pendingTrash.remove(capture.url)
+        // Scrolling or another removal may already have put a different image in this slot.
+        if moved, let index = captures.firstIndex(of: capture) {
+            var remaining = captures
+            remaining.remove(at: index)
+            update(remaining, error: message)
+        } else {
+            for tile in tiles.values where tile.capture.url == capture.url { tile.isTrashing = false }
+        }
+    }
 
     /// Proportions of the preview well, which a long capture's preview is cropped to.
     private nonisolated static let wellAspect: CGFloat = 168.0 / 108.0
@@ -192,7 +322,7 @@ final class GalleryView: NSView {
 
     /// A normal capture is scaled to fit. A very tall one (a scrolling capture) would shrink to an
     /// unrecognisable sliver, so its preview is the top of the image at a readable size instead.
-    nonisolated static func thumbnail(from source: CGImageSource) -> CGImage? {
+    nonisolated static func thumbnail(from source: CGImageSource, artwork: Markup = Markup()) -> CGImage? {
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0
         let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
@@ -204,49 +334,63 @@ final class GalleryView: NSView {
             kCGImageSourceThumbnailMaxPixelSize: maxSize,
             kCGImageSourceShouldCacheImmediately: true
         ] as CFDictionary) else { return nil }
-        guard long else { return image }
         let visible = min(image.height, Int((CGFloat(image.width) / wellAspect).rounded()))
-        return image.cropping(to: CGRect(x: 0, y: 0, width: image.width, height: visible)) ?? image
+        let preview = long ? image.cropping(to: CGRect(x: 0, y: 0, width: image.width, height: visible)) ?? image : image
+        guard !artwork.isEmpty, width > 0, height > 0 else { return preview }
+        let size = Markup.canvasSize(pixels: CGSize(width: width, height: height))
+        return try? artwork.render(over: preview, size: size, topCrop: long)
     }
 
-    private func loadVisibleThumbnails() {
-        let visible = scroll.contentView.bounds.insetBy(dx: 0, dy: -144)
-        for tile in tiles where !tile.frame.intersects(visible) {
-            tile.preview = nil
-            tile.requested = false
+    // The scroll bar spans the whole folder, but only visible rows and one more
+    // on each side need buttons, tracking areas or thumbnail requests.
+    private func updateVisibleTiles() {
+        let visible = scroll.contentView.bounds.insetBy(dx: 0, dy: -rowHeight)
+        let first = max(0, Int(visible.minY / rowHeight)) * 2
+        let end = max(0, Int(ceil(visible.maxY / rowHeight))) * 2
+        let range = (first..<end).clamped(to: captures.indices)
+        for (index, tile) in tiles where !range.contains(index) || tile.capture != captures[index] {
+            tile.removeFromSuperview()
+            tiles.removeValue(forKey: index)
         }
-        for tile in tiles where tile.frame.intersects(visible) && !tile.requested {
-            tile.requested = true
-            let capture = tile.capture
-            let key = "\(capture.url.path)|\(capture.modifiedAt.timeIntervalSince1970)|\(capture.size)"
-            if let image = cache.object(forKey: key as NSString) {
-                tile.preview = image
-                tile.isLong = longPreviews.contains(key)
-                tile.needsDisplay = true
-                continue
-            }
-            let generation = generation
-            thumbnailQueue.async { [weak self, weak tile] in
-                let source = CGImageSourceCreateWithURL(capture.url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
-                let image = source.flatMap { GalleryView.thumbnail(from: $0) }
-                RunLoop.main.perform(inModes: [.default, .eventTracking]) { [weak self, weak tile] in
-                    MainActor.assumeIsolated {
-                        guard let self, let tile, self.generation == generation else { return }
-                        if let image {
-                            if GalleryView.isLongPreview(image) { self.longPreviews.insert(key) }
-                            tile.isLong = self.longPreviews.contains(key)
-                            let preview = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
-                            self.cache.setObject(preview, forKey: key as NSString, cost: image.bytesPerRow * image.height)
-                            if tile.frame.intersects(self.scroll.contentView.bounds.insetBy(dx: 0, dy: -144)) {
-                                tile.preview = preview
-                            } else { tile.requested = false }
-                        } else {
-                            tile.failed = true
-                            tile.isEnabled = false
-                            tile.setAccessibilityLabel("Screenshot preview unavailable")
-                        }
-                        tile.needsDisplay = true
+        for index in range where tiles[index] == nil {
+            let frame = NSRect(x: 14 + CGFloat(index % 2) * 188, y: 6 + CGFloat(index / 2) * rowHeight, width: 176, height: 136)
+            let tile = CaptureTile(capture: captures[index], frame: frame)
+            tile.isTrashing = pendingTrash.contains(tile.capture.url)
+            tile.copyButton.target = self
+            tile.copyButton.action = #selector(copyTile(_:))
+            tile.markupButton.target = self
+            tile.markupButton.action = #selector(markUpTile(_:))
+            tile.trashButton.target = self
+            tile.trashButton.action = #selector(trashTile(_:))
+            tiles[index] = tile
+            // Keep accessibility traversal in reading order even when scrolling upward.
+            let previous = tiles[index - 1]
+            document.addSubview(tile, positioned: previous == nil ? .below : .above, relativeTo: previous)
+            loadThumbnail(for: tile)
+        }
+    }
+
+    private func loadThumbnail(for tile: CaptureTile) {
+        let capture = tile.capture
+        let revision = capture.attributesModifiedAt ?? capture.modifiedAt
+        let key = "\(capture.url.path)|\(revision.timeIntervalSince1970)|\(capture.size)|\(capture.fileIdentifier?.base64EncodedString() ?? "")"
+        if let image = cache.object(forKey: key as NSString) {
+            tile.showPreview(image)
+            return
+        }
+        thumbnailQueue.async { [weak self, weak tile] in
+            // Rapid scrolling can discard a row before its turn to decode.
+            guard tile != nil else { return }
+            let source = CGImageSourceCreateWithURL(capture.url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+            let artwork = (try? MarkupStore.load(from: capture.url)) ?? Markup()
+            let image = source.flatMap { GalleryView.thumbnail(from: $0, artwork: artwork) }
+            RunLoop.main.perform(inModes: [.default, .eventTracking]) { [weak self, weak tile] in
+                MainActor.assumeIsolated {
+                    guard let self, let tile, tile.superview === self.document else { return }
+                    if let image {
+                        self.cache.setObject(image, forKey: key as NSString, cost: image.bytesPerRow * image.height)
                     }
+                    tile.showPreview(image)
                 }
             }
         }

@@ -3,12 +3,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "ScreenshotUtility",
+    name: "SnipGoat",
     platforms: [
         .macOS(.v13)
     ],
     products: [
-        .executable(name: "ScreenshotUtility", targets: ["ScreenshotUtility"])
+        .executable(name: "SnipGoat", targets: ["ScreenshotUtility"])
     ],
     targets: [
         .executableTarget(name: "ScreenshotUtility"),
